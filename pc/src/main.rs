@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
-use tao::window::WindowBuilder;
+use tao::window::{Icon, WindowBuilder};
 use wry::http::{header::CONTENT_TYPE, Response};
 use wry::WebViewBuilder;
 
@@ -25,6 +25,8 @@ const JS_LESSONS: &str = include_str!("../../app/src/main/assets/www/lessons.js"
 const JS_ARENA_120: &str = include_str!("../../app/src/main/assets/www/rustcode_120.js");
 const JS_APP: &str = include_str!("../../app/src/main/assets/www/app.js");
 const JS_PC_BRIDGE: &str = include_str!("pc_bridge.js");
+const APP_ICON_RGBA: &[u8] = include_bytes!("../assets/icon_64.rgba");
+const APP_ICON_PNG: &[u8] = include_bytes!("../../app/src/main/assets/www/icon.png");
 
 #[derive(Debug)]
 enum AppEvent {
@@ -1274,28 +1276,31 @@ fn main() -> wry::Result<()> {
     let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
-    let window = WindowBuilder::new()
+    let mut wb = WindowBuilder::new()
         .with_title(format!("RustRush ПК v{} — Обучение Rust, 120 задач и Менеджер Крейтов", env!("CARGO_PKG_VERSION")))
         .with_inner_size(tao::dpi::LogicalSize::new(1080.0, 760.0))
-        .with_min_inner_size(tao::dpi::LogicalSize::new(420.0, 600.0))
-        .build(&event_loop)
-        .expect("window build");
+        .with_min_inner_size(tao::dpi::LogicalSize::new(420.0, 600.0));
+    if let Ok(icon) = Icon::from_rgba(APP_ICON_RGBA.to_vec(), 64, 64) {
+        wb = wb.with_window_icon(Some(icon));
+    }
+    let window = wb.build(&event_loop).expect("window build");
 
     let webview = Arc::new(Mutex::new(None));
     let wv_built = WebViewBuilder::new()
         .with_custom_protocol("app".into(), move |_id, request| {
             let path = request.uri().path();
-            let (mime, body) = match path {
-                "/styles.css" => ("text/css; charset=utf-8", CSS_STYLES),
-                "/lessons.js" => ("application/javascript; charset=utf-8", JS_LESSONS),
-                "/rustcode_120.js" => ("application/javascript; charset=utf-8", JS_ARENA_120),
-                "/app.js" => ("application/javascript; charset=utf-8", JS_APP),
-                "/pc_bridge.js" => ("application/javascript; charset=utf-8", JS_PC_BRIDGE),
-                _ => ("text/html; charset=utf-8", HTML_INDEX),
+            let (mime, body): (&str, &[u8]) = match path {
+                "/styles.css" => ("text/css; charset=utf-8", CSS_STYLES.as_bytes()),
+                "/lessons.js" => ("application/javascript; charset=utf-8", JS_LESSONS.as_bytes()),
+                "/rustcode_120.js" => ("application/javascript; charset=utf-8", JS_ARENA_120.as_bytes()),
+                "/app.js" => ("application/javascript; charset=utf-8", JS_APP.as_bytes()),
+                "/pc_bridge.js" => ("application/javascript; charset=utf-8", JS_PC_BRIDGE.as_bytes()),
+                "/icon.png" => ("image/png", APP_ICON_PNG),
+                _ => ("text/html; charset=utf-8", HTML_INDEX.as_bytes()),
             };
             Response::builder()
                 .header(CONTENT_TYPE, mime)
-                .body(body.as_bytes().to_vec().into())
+                .body(body.to_vec().into())
                 .unwrap()
         })
         .with_ipc_handler(move |msg| {
