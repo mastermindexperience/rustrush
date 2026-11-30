@@ -882,39 +882,114 @@
     }, 30);
   });
 
-  document.getElementById('btn-ota-check').addEventListener('click', () => {
+  let pendingOtaUrl = '';
+  let pendingOtaVer = '';
+
+  async function runOtaCheck(silent = false) {
     const line = document.getElementById('ota-status-line');
-    line.hidden = false;
-    selectTab('tab-map');
-    line.textContent = 'Проверяю GitHub Releases (mastermindexperience/rustrush)…';
-    setTimeout(async () => {
-      if (!hasBridge()) {
-        line.textContent = 'Установлена версия v3.0.0';
-        return;
+    const actBox = document.getElementById('ota-banner-actions');
+    const instBtn = document.getElementById('btn-ota-install');
+    if (!silent) {
+      line.hidden = false;
+      selectTab('tab-map');
+      line.textContent = 'Проверяю GitHub Releases (mastermindexperience/rustrush)…';
+    }
+    if (!hasBridge()) {
+      if (!silent) line.textContent = 'Установлена версия v3.3.0';
+      return;
+    }
+    try {
+      const raw = await callBridge('checkUpdates', 'mastermindexperience/rustrush');
+      const res = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (res.ok && res.hasUpdate && res.apkUrl) {
+        pendingOtaUrl = res.apkUrl;
+        pendingOtaVer = res.latestVersion;
+        line.hidden = false;
+        line.textContent = `Доступна новая RustRush v${res.latestVersion} (текущая v${res.currentVersion})!`;
+        instBtn.textContent = hasPcBridge()
+          ? `⬇ Обновить папку ПК до v${res.latestVersion}`
+          : `⬇ Обновить APK до v${res.latestVersion}`;
+        actBox.hidden = false;
+      } else if (res.ok && !silent) {
+        actBox.hidden = true;
+        line.hidden = false;
+        line.textContent = `Установлена актуальная RustRush v${res.currentVersion}`;
+      } else if (!silent) {
+        line.hidden = false;
+        line.textContent = res.message || 'Ошибка проверки';
       }
-      try {
-        const raw = await callBridge('checkUpdates', 'mastermindexperience/rustrush');
-        const res = typeof raw === 'string' ? JSON.parse(raw) : raw;
-        if (res.ok && res.hasUpdate && res.apkUrl) {
-          if (hasPcBridge()) {
-            line.textContent = `Доступна новая v${res.latestVersion}! Открываю релиз…`;
-            callBridge('openExternalUrl', res.releaseUrl || res.apkUrl);
-          } else {
-            line.textContent = `Доступна новая v${res.latestVersion}! Скачиваю…`;
-            setTimeout(() => {
-              const inst = JSON.parse(window.RustBridge.installUpdate(res.apkUrl));
-              line.textContent = inst.message || 'Запуск установки…';
-            }, 50);
-          }
-        } else if (res.ok) {
-          line.textContent = `Установлена актуальная RustRush v${res.currentVersion}`;
-        } else {
-          line.textContent = res.message || 'Ошибка проверки';
-        }
-      } catch (_) {
+    } catch (_) {
+      if (!silent) {
+        line.hidden = false;
         line.textContent = 'Не удалось проверить обновление';
       }
-    }, 30);
+    }
+  }
+
+  document.getElementById('btn-ota-check').addEventListener('click', () => runOtaCheck(false));
+
+  document.getElementById('btn-ota-install').addEventListener('click', async () => {
+    if (!pendingOtaUrl || !hasBridge()) return;
+    const line = document.getElementById('ota-status-line');
+    line.hidden = false;
+    if (hasPcBridge()) {
+      line.textContent = `⬇ Скачиваю и обновляю файлы ПК до v${pendingOtaVer}…`;
+      const res = await callBridge('installUpdatePc', pendingOtaUrl);
+      line.textContent = res && res.message ? res.message : 'Обновляю…';
+    } else {
+      line.textContent = `⬇ Скачиваю APK v${pendingOtaVer} и запускаю установку…`;
+      setTimeout(() => {
+        const inst = JSON.parse(window.RustBridge.installUpdate(pendingOtaUrl));
+        line.textContent = inst.message || 'Подтверди установку…';
+      }, 50);
+    }
+  });
+
+  // Explicit Export / Import Progress Backup (PC + Android)
+  document.getElementById('btn-export-progress').addEventListener('click', async () => {
+    const line = document.getElementById('ota-status-line');
+    line.hidden = false;
+    if (hasPcBridge()) {
+      const saveRes = await callBridge('saveProgress', JSON.stringify(prog));
+      const paths = (saveRes && Array.isArray(saveRes.paths)) ? saveRes.paths : [];
+      line.textContent = paths.length
+        ? `💾 Прогресс сохранён в ${paths.length} местах (AppData, папка программы, Документы/D:): ${paths[0]}`
+        : '💾 Прогресс сохранён на ПК';
+      return;
+    }
+    const blob = new Blob([JSON.stringify(prog, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `rustrush_progress_${todayStr()}.json`;
+    a.click();
+    line.textContent = '💾 Бэкап прогресса сохранён в загрузки!';
+  });
+
+  const progFileInput = document.getElementById('progress-file-input');
+  document.getElementById('btn-import-progress').addEventListener('click', () => progFileInput.click());
+  progFileInput.addEventListener('change', () => {
+    const file = progFileInput.files && progFileInput.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        if (parsed && typeof parsed === 'object') {
+          prog = { ...prog, ...parsed };
+          saveProgress();
+          renderMap();
+          renderLesson();
+          renderArenaList();
+          renderSprint();
+          renderChat();
+          const line = document.getElementById('ota-status-line');
+          line.hidden = false;
+          line.textContent = '✅ Прогресс успешно восстановлен из файла!';
+        }
+      } catch (_) {}
+    };
+    reader.readAsText(file);
+    progFileInput.value = '';
   });
 
   const mentorKeyInput = document.getElementById('mentor-key');
@@ -1045,4 +1120,7 @@
     const initTab = window.RustBridge.consumeInitialTab();
     if (initTab) window.selectRustTab(initTab);
   }
+
+  // Auto-check GitHub Releases at startup
+  setTimeout(() => runOtaCheck(true), 1200);
 })();

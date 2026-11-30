@@ -12,7 +12,7 @@
       <div class="brand">
         <div class="brand-logo" aria-hidden="true">R</div>
         <div>
-          <h1>RustRush <small style="font-size:11px;color:#ff9c66;">v3.0</small></h1>
+          <h1>RustRush <small style="font-size:11px;color:#ff9c66;">v3.3</small></h1>
           <span id="rank-label">Юнга Cargo • 🔥 1 дн.</span>
         </div>
       </div>
@@ -37,6 +37,14 @@
           </div>
           <p class="muted" id="hero-tip">10 уровней теории с живой анимацией, 120 задач в стиле LeetCode и 14-дневный Duolingo-спринт.</p>
           <p class="muted" id="ota-status-line" style="margin-top:6px; color:#8ef5a7;" hidden></p>
+          <div class="btn-row" id="ota-banner-actions" hidden>
+            <button type="button" class="btn-primary" id="btn-ota-install">⬇ Обновить сейчас</button>
+          </div>
+          <div class="btn-row" style="margin-top:8px;">
+            <button type="button" class="chip-btn" id="btn-export-progress">💾 Сохранить прогресс</button>
+            <button type="button" class="chip-btn" id="btn-import-progress">📂 Загрузить прогресс</button>
+            <input type="file" id="progress-file-input" accept=".json,application/json" hidden>
+          </div>
         </div>
 
         <div class="quick-jumps" aria-label="Быстрые разделы">

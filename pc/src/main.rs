@@ -230,11 +230,88 @@ fn run_cmd_stream(program: &str, args: &[&str], cwd: Option<&Path>, proxy: &Even
     (ok, full)
 }
 
-fn progress_file_path() -> PathBuf {
-    let base = env::var("APPDATA").unwrap_or_else(|_| env::temp_dir().to_string_lossy().into_owned());
-    let dir = Path::new(&base).join("RustRush");
-    let _ = fs::create_dir_all(&dir);
-    dir.join("progress.json")
+fn progress_candidate_paths() -> Vec<PathBuf> {
+    let mut list = Vec::new();
+    let appdata = env::var("APPDATA").unwrap_or_else(|_| env::temp_dir().to_string_lossy().into_owned());
+    let ad_dir = Path::new(&appdata).join("RustRush");
+    let _ = fs::create_dir_all(&ad_dir);
+    list.push(ad_dir.join("progress.json"));
+    list.push(ad_dir.join("progress.json.bak"));
+
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            list.push(dir.join("rustrush_progress.json"));
+        }
+    }
+    if let Some(b) = get_custom_base_dir() {
+        let bdir = PathBuf::from(format!("{b}\\backups"));
+        let _ = fs::create_dir_all(&bdir);
+        list.push(bdir.join("rustrush_progress.json"));
+    }
+    if let Ok(up) = env::var("USERPROFILE") {
+        let docs = Path::new(&up).join("Documents");
+        if docs.exists() {
+            list.push(docs.join("RustRush_Progress_Backup.json"));
+        }
+    }
+    list
+}
+
+fn progress_score(raw: &str) -> (u64, u64) {
+    let v: Value = match serde_json::from_str::<Value>(raw) {
+        Ok(x) if x.is_object() => x,
+        _ => return (0, 0),
+    };
+    let xp = v["xp"].as_u64().unwrap_or(0);
+    let done = v["done"].as_array().map(|a| a.len() as u64).unwrap_or(0);
+    let arena = v["arenaDone"].as_array().map(|a| a.len() as u64).unwrap_or(0);
+    let ts = v["savedAtMs"].as_u64().unwrap_or(0);
+    (xp * 100 + done + arena, ts)
+}
+
+fn load_best_progress() -> String {
+    let mut best_raw = "{}".to_string();
+    let mut best_key = (0u64, 0u64);
+    for p in progress_candidate_paths() {
+        if let Ok(txt) = fs::read_to_string(&p) {
+            let key = progress_score(&txt);
+            if key > best_key || (best_raw == "{}" && txt.trim().starts_with('{')) {
+                best_key = key;
+                best_raw = txt;
+            }
+        }
+    }
+    best_raw
+}
+
+fn save_progress_everywhere(raw: &str) -> Vec<String> {
+    let mut saved_paths = Vec::new();
+    let mut enriched = raw.to_string();
+    if let Ok(mut v) = serde_json::from_str::<Value>(raw) {
+        if let Some(obj) = v.as_object_mut() {
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            obj.insert("savedAtMs".into(), json!(now_ms));
+            enriched = v.to_string();
+        }
+    }
+    for p in progress_candidate_paths() {
+        if p.file_name().and_then(|n| n.to_str()) == Some("progress.json.bak") {
+            let _ = fs::write(&p, &enriched);
+            continue;
+        }
+        let tmp = p.with_extension("json.tmp");
+        if fs::write(&tmp, &enriched).is_ok() {
+            if fs::rename(&tmp, &p).is_err() {
+                let _ = fs::write(&p, &enriched);
+                let _ = fs::remove_file(&tmp);
+            }
+            saved_paths.push(p.to_string_lossy().into_owned());
+        }
+    }
+    saved_paths
 }
 
 fn default_projects_dir() -> String {
@@ -379,6 +456,22 @@ fn ask_ai_mentor(api_key: &str, context: &str, question: &str) -> Value {
     }
 }
 
+fn is_newer_ver(remote: &str, current: &str) -> bool {
+    let parse = |s: &str| -> Vec<u32> {
+        s.split('.').filter_map(|p| p.parse::<u32>().ok()).collect()
+    };
+    let r = parse(remote);
+    let c = parse(current);
+    let len = r.len().max(c.len());
+    for i in 0..len {
+        let rv = *r.get(i).unwrap_or(&0);
+        let cv = *c.get(i).unwrap_or(&0);
+        if rv > cv { return true; }
+        if rv < cv { return false; }
+    }
+    false
+}
+
 fn check_updates(repo: &str) -> Value {
     let url = format!("https://api.github.com/repos/{}/releases/latest", repo.trim());
     match http_agent()
@@ -396,17 +489,27 @@ fn check_updates(repo: &str) -> Value {
                 if let Some(arr) = j["assets"].as_array() {
                     for a in arr {
                         let name = a["name"].as_str().unwrap_or("");
-                        if name.ends_with(".exe") || name.ends_with(".zip") {
+                        if name.ends_with(".zip") {
                             asset_url = a["browser_download_url"].as_str().unwrap_or("").to_string();
                             break;
                         }
                     }
+                    if asset_url.is_empty() {
+                        for a in arr {
+                            let name = a["name"].as_str().unwrap_or("");
+                            if name.ends_with(".exe") {
+                                asset_url = a["browser_download_url"].as_str().unwrap_or("").to_string();
+                                break;
+                            }
+                        }
+                    }
                 }
+                let has_upd = !remote.is_empty() && is_newer_ver(remote, cur);
                 json!({
                     "ok": true,
                     "currentVersion": cur,
                     "latestVersion": remote,
-                    "hasUpdate": remote != cur && !remote.is_empty(),
+                    "hasUpdate": has_upd,
                     "apkUrl": asset_url,
                     "releaseUrl": j["html_url"].as_str().unwrap_or("")
                 })
@@ -414,6 +517,111 @@ fn check_updates(repo: &str) -> Value {
             Err(e) => json!({ "ok": false, "message": format!("Ошибка JSON: {e}") }),
         },
         Err(e) => json!({ "ok": false, "message": format!("Ошибка сети GitHub: {e}") }),
+    }
+}
+
+fn install_update_pc(zip_url: &str, proxy: &EventLoopProxy<AppEvent>) -> Value {
+    if !zip_url.starts_with("https://") {
+        return json!({ "ok": false, "message": "Некорректная ссылка на обновление" });
+    }
+    let exe_path = match env::current_exe() {
+        Ok(p) => p,
+        Err(e) => return json!({ "ok": false, "message": format!("Не найден путь exe: {e}") }),
+    };
+    let app_dir = match exe_path.parent() {
+        Some(d) => d.to_path_buf(),
+        None => return json!({ "ok": false, "message": "Не определена папка программы" }),
+    };
+
+    emit_pc_log(proxy, "⬇ Скачиваю обновление RustRush ПК…", false);
+    let dl = http_agent().get(zip_url).set("User-Agent", "RustRush-PC").call();
+    let resp = match dl {
+        Ok(r) => r,
+        Err(e) => return json!({ "ok": false, "message": format!("Ошибка скачивания: {e}") }),
+    };
+
+    let total_bytes: u64 = resp.header("Content-Length").and_then(|s| s.parse().ok()).unwrap_or(0);
+    let pid = std::process::id();
+    let zip_path = env::temp_dir().join(format!("rustrush_pc_upd_{pid}.zip"));
+    let unpack_dir = env::temp_dir().join(format!("rustrush_pc_unpack_{pid}"));
+    let _ = fs::remove_dir_all(&unpack_dir);
+
+    let mut file = match fs::File::create(&zip_path) {
+        Ok(f) => f,
+        Err(e) => return json!({ "ok": false, "message": format!("Ошибка записи архива: {e}") }),
+    };
+    let mut reader = resp.into_reader();
+    let mut buf = [0u8; 65536];
+    let mut downloaded: u64 = 0;
+    let mut last_rep: u64 = 0;
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if std::io::Write::write_all(&mut file, &buf[..n]).is_err() {
+                    return json!({ "ok": false, "message": "Ошибка записи архива на диск" });
+                }
+                downloaded += n as u64;
+                if downloaded - last_rep >= 131_072 || (total_bytes > 0 && downloaded >= total_bytes) {
+                    last_rep = downloaded;
+                    let mb = downloaded as f64 / (1024.0 * 1024.0);
+                    if total_bytes > 0 {
+                        let pct = ((downloaded as f64 / total_bytes as f64) * 100.0).min(100.0) as u32;
+                        emit_pc_log(proxy, &format!("⬇ Обновление: {mb:.2} МБ ({pct}%)"), true);
+                    }
+                }
+            }
+            Err(e) => return json!({ "ok": false, "message": format!("Обрыв загрузки: {e}") }),
+        }
+    }
+    drop(file);
+
+    emit_pc_log(proxy, "📦 Распаковываю и заменяю файлы в папке программы…", false);
+    if zip_url.ends_with(".zip") {
+        let ps = format!(
+            "Expand-Archive -Path '{}' -DestinationPath '{}' -Force",
+            zip_path.to_string_lossy().replace('\'', "''"),
+            unpack_dir.to_string_lossy().replace('\'', "''")
+        );
+        let (ok, log) = run_cmd_capture("powershell", &["-NoProfile", "-Command", &ps], None);
+        if !ok || !unpack_dir.join("rustrush-pc.exe").exists() {
+            return json!({ "ok": false, "message": format!("Ошибка распаковки: {log}") });
+        }
+    } else {
+        let _ = fs::create_dir_all(&unpack_dir);
+        let _ = fs::copy(&zip_path, unpack_dir.join("rustrush-pc.exe"));
+    }
+
+    let bat_path = env::temp_dir().join(format!("rustrush_apply_{pid}.cmd"));
+    let src_str = unpack_dir.to_string_lossy().replace('/', "\\");
+    let dst_str = app_dir.to_string_lossy().replace('/', "\\");
+    let exe_str = exe_path.to_string_lossy().replace('/', "\\");
+    let bat_body = format!(
+        "@echo off\r\n\
+         ping -n 2 127.0.0.1 >nul\r\n\
+         xcopy /Y /E \"{src_str}\\*\" \"{dst_str}\\\" >nul\r\n\
+         rmdir /S /Q \"{src_str}\" >nul 2>&1\r\n\
+         del /Q \"{}\" >nul 2>&1\r\n\
+         start \"\" \"{exe_str}\"\r\n\
+         del \"%~f0\" >nul 2>&1\r\n",
+        zip_path.to_string_lossy().replace('/', "\\")
+    );
+    if let Err(e) = fs::write(&bat_path, bat_body) {
+        return json!({ "ok": false, "message": format!("Ошибка создания скрипта обновления: {e}") });
+    }
+
+    match no_win(Command::new("cmd"))
+        .args(["/c", &bat_path.to_string_lossy()])
+        .spawn()
+    {
+        Ok(_) => {
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(350));
+                std::process::exit(0);
+            });
+            json!({ "ok": true, "message": "Обновляю файлы и перезапускаю программу…" })
+        }
+        Err(e) => json!({ "ok": false, "message": format!("Не удалось запустить автообновление: {e}") }),
     }
 }
 
@@ -749,14 +957,22 @@ fn send_windows_notification(title: &str, body: &str) {
 fn handle_ipc_request(req: IpcReq, proxy: EventLoopProxy<AppEvent>) {
     std::thread::spawn(move || {
         let result: Value = match req.method.as_str() {
-            "loadProgress" => {
-                let txt = fs::read_to_string(progress_file_path()).unwrap_or_else(|_| "{}".into());
-                Value::String(txt)
-            }
+            "loadProgress" => Value::String(load_best_progress()),
             "saveProgress" => {
                 let raw = req.args.first().and_then(|v| v.as_str()).unwrap_or("{}");
-                let _ = fs::write(progress_file_path(), raw);
-                json!(true)
+                let paths = save_progress_everywhere(raw);
+                json!({ "ok": !paths.is_empty(), "paths": paths })
+            }
+            "getBackupPaths" => {
+                let list: Vec<String> = progress_candidate_paths()
+                    .into_iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect();
+                json!({ "paths": list })
+            }
+            "installUpdatePc" => {
+                let url = req.args.first().and_then(|v| v.as_str()).unwrap_or("");
+                install_update_pc(url, &proxy)
             }
             "runRustCode" => {
                 let code = req.args.first().and_then(|v| v.as_str()).unwrap_or("");
