@@ -606,11 +606,11 @@ code {
 
 .bottom-nav {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   background: rgba(16, 18, 26, 0.96);
   border-top: 1px solid var(--border);
-  padding: 6px 6px 8px;
-  gap: 4px;
+  padding: 6px 4px 8px;
+  gap: 2px;
 }
 
 .nav-tab {
@@ -619,12 +619,12 @@ code {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  padding: 6px 4px;
+  padding: 6px 2px;
   border: none;
   border-radius: 12px;
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -632,4 +632,72 @@ code {
 .nav-tab[aria-selected="true"] {
   background: var(--rust-soft);
   color: #ff9c66;
+}
+
+/* RustCode 120 Arena & 14-Day Sprint */
+.diff-Easy { color: #30d158; background: rgba(48, 209, 88, 0.14); border: 1px solid rgba(48, 209, 88, 0.35); }
+.diff-Medium { color: #ff9f0a; background: rgba(255, 159, 10, 0.14); border: 1px solid rgba(255, 159, 10, 0.35); }
+.diff-Hard { color: #ff453a; background: rgba(255, 69, 58, 0.14); border: 1px solid rgba(255, 69, 58, 0.35); }
+
+.arena-row {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+
+.arena-row.is-solved {
+  border-color: rgba(48, 209, 88, 0.45);
+  background: rgba(48, 209, 88, 0.08);
+}
+
+.hint-card {
+  background: rgba(255, 159, 10, 0.10);
+  border: 1px solid rgba(255, 159, 10, 0.32);
+  border-radius: 12px;
+  padding: 9px 11px;
+  margin-top: 8px;
+  font-size: 13px;
+  color: #ffe6b8;
+  animation: popGlow 0.25s var(--spring);
+}
+
+.sprint-day-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px;
+  margin-bottom: 8px;
+}
+
+.sprint-day-card.is-today {
+  border-color: var(--rust);
+  background: linear-gradient(135deg, rgba(247, 76, 0, 0.15), rgba(20, 22, 32, 0.95));
+}
+
+.filter-chip {
+  flex: 0 0 auto;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.filter-chip.is-active {
+  background: var(--rust);
+  color: #fff;
+  border-color: transparent;
 }

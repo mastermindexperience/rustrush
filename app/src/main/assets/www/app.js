@@ -1,39 +1,67 @@
 (() => {
   const LEVELS = window.RUST_LEVELS || [];
   const PRESETS = window.RUST_SANDBOX_PRESETS || [];
+  const PROBLEMS = window.RUSTCODE_PROBLEMS || [];
+  const SPRINT_DAYS = window.SPRINT_14_DAYS || [];
+
   const SYMBOLS = ["let ", "mut ", "fn ", "println!(\"{}\", );", "&", "&mut ", "-> ", "::", "{}", ";", "match ", "vec![]", ".iter()", ".unwrap_or()"];
   const QUICK_QUESTIONS = [
+    "Дай лёгкую наводку, не пиши готовый код!",
     "Объясни Ownership (&T и &mut T) на мемах",
-    "Tokio vs Actix-web vs Axum — что выбрать?",
-    "Какие плагины поставить в VS Code для Rust?",
-    "Почему в Rust не нужен null и как работает Option?"
+    "Tokio vs Axum vs Tauri — что выбрать?",
+    "Какие плагины поставить в VS Code для Rust?"
   ];
 
   const hasBridge = () => typeof window.RustBridge !== 'undefined';
 
+  function todayStr() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
   function loadProgress() {
     try {
       const raw = hasBridge() ? window.RustBridge.loadProgress() : localStorage.getItem('rustrush_prog');
-      const parsed = raw ? JSON.parse(raw) : {};
+      const p = raw ? JSON.parse(raw) : {};
       return {
-        xp: Number(parsed.xp) || 0,
-        done: Array.isArray(parsed.done) ? parsed.done : [],
-        levelId: Number.isInteger(parsed.levelId) ? parsed.levelId : 0,
-        taskIdx: Number.isInteger(parsed.taskIdx) ? parsed.taskIdx : 0,
-        apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
-        chat: Array.isArray(parsed.chat) ? parsed.chat : [
-          { role: 'bot', text: 'Привет! Я твой наставник по Rust. Выбирай уровень на Карте — внутри есть живая анимация выполнения кода, разбор топ-библиотек и настройка VS Code / RustRover!' }
+        xp: Number(p.xp) || 0,
+        done: Array.isArray(p.done) ? p.done : [],
+        arenaDone: Array.isArray(p.arenaDone) ? p.arenaDone : [],
+        levelId: Number.isInteger(p.levelId) ? p.levelId : 0,
+        taskIdx: Number.isInteger(p.taskIdx) ? p.taskIdx : 0,
+        arenaId: typeof p.arenaId === 'string' ? p.arenaId : (PROBLEMS[0]?.id || 'rc_001'),
+        sprintStartMs: Number(p.sprintStartMs) || Date.now(),
+        dailyCounts: (p.dailyCounts && typeof p.dailyCounts === 'object') ? p.dailyCounts : {},
+        streak: Number(p.streak) || 1,
+        lastActiveDate: typeof p.lastActiveDate === 'string' ? p.lastActiveDate : todayStr(),
+        notifyEnabled: Boolean(p.notifyEnabled),
+        notifyHour: Number.isInteger(p.notifyHour) ? p.notifyHour : 19,
+        notifyMin: Number.isInteger(p.notifyMin) ? p.notifyMin : 0,
+        apiKey: typeof p.apiKey === 'string' ? p.apiKey : '',
+        chat: Array.isArray(p.chat) ? p.chat : [
+          { role: 'bot', text: 'Привет! Теперь у тебя есть 120 задач в Арене и 14-дневный Спринт с напоминаниями. Если тупишь — жми «💡 Наводка» или «✦ Натолкни», буду подсказывать потихоньку!' }
         ]
       };
     } catch (_) {
-      return { xp: 0, done: [], levelId: 0, taskIdx: 0, apiKey: '', chat: [] };
+      return {
+        xp: 0, done: [], arenaDone: [], levelId: 0, taskIdx: 0, arenaId: 'rc_001',
+        sprintStartMs: Date.now(), dailyCounts: {}, streak: 1, lastActiveDate: todayStr(),
+        notifyEnabled: false, notifyHour: 19, notifyMin: 0, apiKey: '', chat: []
+      };
     }
   }
 
   let prog = loadProgress();
   let lastCompilerErr = '';
+  let lastArenaErr = '';
   let tracerTimer = null;
   let tracerStepIdx = 0;
+  let arenaHintLevel = 0;
+  let arenaDiffFilter = 'Все';
+  let arenaTagFilter = 'Все';
 
   function saveProgress() {
     const raw = JSON.stringify(prog);
@@ -43,7 +71,20 @@
     } catch (_) {}
   }
 
-  // Scroll reading progress bar + Scroll-Reveal cards
+  function recordDailySolve() {
+    const t = todayStr();
+    if (prog.lastActiveDate !== t) {
+      const prev = new Date(prog.lastActiveDate);
+      const cur = new Date(t);
+      const diffDays = Math.round((cur - prev) / 86400000);
+      prog.streak = diffDays === 1 ? (prog.streak + 1) : 1;
+      prog.lastActiveDate = t;
+    }
+    prog.dailyCounts[t] = (prog.dailyCounts[t] || 0) + 1;
+    saveProgress();
+  }
+
+  // Scroll Progress + Scroll-Reveal
   const mainScroll = document.getElementById('main-scroll');
   const progressLine = document.getElementById('scroll-progress-line');
   mainScroll.addEventListener('scroll', () => {
@@ -60,17 +101,14 @@
             revealObserver.unobserve(entry.target);
           }
         });
-      }, { root: mainScroll, threshold: 0.06 })
+      }, { root: mainScroll, threshold: 0.05 })
     : null;
 
   function observeReveal(el, delayMs = 0) {
     el.classList.add('reveal-card');
     if (delayMs) el.style.transitionDelay = `${delayMs}ms`;
-    if (revealObserver) {
-      revealObserver.observe(el);
-    } else {
-      el.classList.add('is-visible');
-    }
+    if (revealObserver) revealObserver.observe(el);
+    else el.classList.add('is-visible');
   }
 
   const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
@@ -93,16 +131,33 @@
     panels.forEach(p => { p.hidden = p.id !== targetPanel; });
     mainScroll.scrollTop = 0;
     progressLine.style.width = '0%';
+    if (tabId === 'tab-sprint') renderSprint();
   }
 
-  tabs.forEach(t => t.addEventListener('click', () => selectTab(t.id)));
-  document.getElementById('btn-top-mentor').addEventListener('click', () => selectTab('tab-mentor'));
+  window.selectRustTab = name => {
+    if (name === 'arena') selectTab('tab-arena');
+    else if (name === 'sprint') selectTab('tab-sprint');
+    else if (name === 'mentor') selectTab('tab-mentor');
+  };
 
-  document.getElementById('jump-ownership').addEventListener('click', () => openLesson(3, 0, 'theory'));
+  tabs.forEach(t => t.addEventListener('click', () => selectTab(t.id)));
+
+  document.getElementById('btn-top-sandbox').addEventListener('click', () => {
+    selectTab('tab-mentor');
+    setAiSandboxView('sandbox');
+  });
+  document.getElementById('jump-arena').addEventListener('click', () => selectTab('tab-arena'));
+  document.getElementById('jump-sprint').addEventListener('click', () => selectTab('tab-sprint'));
   document.getElementById('jump-crates').addEventListener('click', () => openLesson(8, 0, 'theory'));
   document.getElementById('jump-ide').addEventListener('click', () => openLesson(9, 0, 'theory'));
 
   window.handleBack = () => {
+    const solveView = document.getElementById('arena-solve-view');
+    const arenaPanel = document.getElementById('panel-arena');
+    if (!arenaPanel.hidden && !solveView.hidden) {
+      showArenaList();
+      return true;
+    }
     const cur = tabs.find(t => t.getAttribute('aria-selected') === 'true');
     if (cur && cur.id !== 'tab-map') {
       selectTab('tab-map');
@@ -112,21 +167,22 @@
   };
 
   function getRank(xp) {
-    if (xp >= 1200) return 'Архитектор Cargo 🦀';
-    if (xp >= 750) return 'Капитан Ferris';
-    if (xp >= 420) return 'Инженер Ownership';
-    if (xp >= 200) return 'Кадет Rust';
-    if (xp >= 80) return 'Матрос Cargo';
+    if (xp >= 4000) return 'Грандмастер Ferris 🦀';
+    if (xp >= 2200) return 'Архитектор Cargo';
+    if (xp >= 1000) return 'Капитан Borrow';
+    if (xp >= 450) return 'Инженер Rust';
+    if (xp >= 150) return 'Кадет Cargo';
     return 'Юнга Cargo';
   }
 
   function renderHeader() {
     document.getElementById('xp-pill').textContent = `${prog.xp} XP`;
-    document.getElementById('rank-label').textContent = getRank(prog.xp);
-    const totalTasks = LEVELS.reduce((acc, lvl) => acc + lvl.tasks.length, 0);
-    const doneCount = prog.done.length;
-    const pct = totalTasks ? Math.round((doneCount / totalTasks) * 100) : 0;
-    document.getElementById('progress-ratio').textContent = `${doneCount} / ${totalTasks} миссий`;
+    document.getElementById('rank-label').textContent = `${getRank(prog.xp)} • 🔥 ${prog.streak} дн.`;
+    const totalCourse = LEVELS.reduce((acc, lvl) => acc + lvl.tasks.length, 0);
+    const totalAll = totalCourse + PROBLEMS.length;
+    const solvedAll = prog.done.length + prog.arenaDone.length;
+    const pct = totalAll ? Math.round((solvedAll / totalAll) * 100) : 0;
+    document.getElementById('progress-ratio').textContent = `${solvedAll} / ${totalAll} всего`;
     document.getElementById('progress-fill').style.width = `${pct}%`;
   }
 
@@ -138,7 +194,7 @@
     LEVELS.forEach((lvl, idx) => {
       const card = document.createElement('div');
       card.className = 'level-card';
-      observeReveal(card, Math.min(idx * 45, 220));
+      observeReveal(card, Math.min(idx * 35, 200));
 
       const solvedInLvl = lvl.tasks.filter(t => prog.done.includes(t.id)).length;
       card.innerHTML = `
@@ -208,8 +264,7 @@
     tracerStepIdx = idx % trace.steps.length;
     const step = trace.steps[tracerStepIdx];
 
-    const lineEls = document.querySelectorAll('#tracer-code .tracer-line');
-    lineEls.forEach((el, i) => {
+    document.querySelectorAll('#tracer-code .tracer-line').forEach((el, i) => {
       el.classList.toggle('is-active', i === step.line);
     });
 
@@ -220,7 +275,6 @@
     statePill.style.animation = '';
 
     document.getElementById('tracer-note').textContent = step.note;
-
     const outBox = document.getElementById('tracer-out');
     if (step.out) {
       outBox.hidden = false;
@@ -240,7 +294,6 @@
     }
     box.hidden = false;
     document.getElementById('tracer-title').textContent = `▶ ${trace.title}`;
-
     const codeWrap = document.getElementById('tracer-code');
     codeWrap.innerHTML = '';
     trace.lines.forEach((txt, idx) => {
@@ -249,7 +302,6 @@
       row.textContent = `${String(idx + 1).padStart(2, ' ')} | ${txt}`;
       codeWrap.appendChild(row);
     });
-
     renderTracerStep(trace, 0);
   }
 
@@ -269,9 +321,7 @@
     }
     btn.textContent = '⏸ Пауза';
     renderTracerStep(trace, tracerStepIdx + 1);
-    tracerTimer = setInterval(() => {
-      renderTracerStep(trace, tracerStepIdx + 1);
-    }, 1700);
+    tracerTimer = setInterval(() => renderTracerStep(trace, tracerStepIdx + 1), 1700);
   });
 
   function renderLesson() {
@@ -287,7 +337,7 @@
     lvl.theory.forEach((b, i) => {
       const block = document.createElement('div');
       block.className = 'theory-block';
-      observeReveal(block, i * 60);
+      observeReveal(block, i * 50);
       block.innerHTML = `<h3>${b.heading}</h3><p>${b.text}</p>`;
       tb.appendChild(block);
     });
@@ -304,7 +354,7 @@
         group.items.forEach((item, i) => {
           const el = document.createElement('div');
           el.className = 'crate-item';
-          observeReveal(el, Math.min(i * 45, 220));
+          observeReveal(el, Math.min(i * 40, 200));
           el.innerHTML = `<strong>${item.name}</strong><p>${item.desc}</p>`;
           sec.appendChild(el);
         });
@@ -349,16 +399,16 @@
   function explainCompilerError(stderr) {
     if (!stderr) return '';
     if (stderr.includes('cannot assign twice to immutable variable')) {
-      return '\n\n💡 Перевод Ferris: Переменная по умолчанию «бетонная»! Допиши mut после let.';
+      return '\n\n💡 Наводка Ferris: Переменная по умолчанию «бетонная»! Допиши mut после let.';
     }
     if (stderr.includes('borrow of moved value')) {
-      return '\n\n💡 Перевод Ferris: Значение уже «переехало» (Move)! Передавай ссылку через & вместо владения.';
+      return '\n\n💡 Наводка Ferris: Значение уже «переехало» (Move)! Передавай ссылку через & вместо владения.';
     }
     if (stderr.includes('expected `;`')) {
-      return '\n\n💡 Перевод Ferris: Где-то забыта точка с запятой `;`!';
+      return '\n\n💡 Наводка Ferris: Где-то забыта точка с запятой `;`!';
     }
-    if (stderr.includes('mismatched types') && stderr.includes('found `()`')) {
-      return '\n\n💡 Перевод Ferris: Похоже, в конце функции случайно стоит `;` и она ничего не возвращает!';
+    if (stderr.includes('assertion `left == right` failed') || stderr.includes('assertion failed')) {
+      return '\n\n💡 Наводка Ferris: Код скомпилировался, но тест assert_eq! выдал другой результат. Посмотри left vs right выше или нажми «💡 Наводка»!';
     }
     return '';
   }
@@ -395,7 +445,7 @@
             if (!prog.done.includes(task.id)) {
               prog.done.push(task.id);
               prog.xp += task.xp;
-              saveProgress();
+              recordDailySolve();
               renderMap();
               document.getElementById('task-xp').textContent = '✅ Пройдено';
               msg += `\n\n🎉 Миссия выполнена! +${task.xp} XP`;
@@ -404,7 +454,7 @@
             con.textContent = msg;
           } else {
             con.className = 'console-box is-err';
-            con.textContent = `⚠ Код скомпилировался, но результат не совпал.\nОжидалось:\n${expected}\n\nПолучено:\n${out || '(пусто)'}${hasTokens ? '' : '\n\nПроверь условие миссии.'}`;
+            con.textContent = `⚠ Вывод не совпал.\nОжидалось:\n${expected}\n\nПолучено:\n${out || '(пусто)'}`;
             lastCompilerErr = con.textContent;
           }
         } else {
@@ -422,7 +472,7 @@
         if (!prog.done.includes(task.id)) {
           prog.done.push(task.id);
           prog.xp += task.xp;
-          saveProgress();
+          recordDailySolve();
           renderMap();
           document.getElementById('task-xp').textContent = '✅ Пройдено';
           msg += `\n\n🎉 +${task.xp} XP`;
@@ -456,11 +506,311 @@
       const next = LEVELS[prog.levelId + 1];
       openLesson(next.id, 0, 'theory');
     } else {
-      selectTab('tab-map');
+      selectTab('tab-arena');
     }
   });
 
-  // Sandbox
+  // === RUSTCODE 120 ARENA (LEETCODE) ===
+  function getCurrentArenaProblem() {
+    return PROBLEMS.find(p => p.id === prog.arenaId) || PROBLEMS[0];
+  }
+
+  function showArenaList() {
+    document.getElementById('arena-list-view').hidden = false;
+    document.getElementById('arena-solve-view').hidden = true;
+    renderArenaList();
+  }
+
+  function openArenaProblem(id) {
+    prog.arenaId = id;
+    saveProgress();
+    const p = getCurrentArenaProblem();
+    arenaHintLevel = 0;
+    lastArenaErr = '';
+
+    document.getElementById('arena-list-view').hidden = true;
+    document.getElementById('arena-solve-view').hidden = false;
+
+    const diffBadge = document.getElementById('arena-solve-diff');
+    diffBadge.textContent = prog.arenaDone.includes(p.id) ? `${p.diff} • ✅ Решено` : p.diff;
+    diffBadge.className = `badge diff-${p.diff}`;
+
+    document.getElementById('arena-solve-title').textContent = `#${p.num}. ${p.title}`;
+    document.getElementById('arena-solve-tag').textContent = `Категория: ${p.tag}`;
+    document.getElementById('arena-solve-prompt').innerHTML = p.prompt;
+    document.getElementById('arena-solve-example').textContent = `Пример: ${p.example}`;
+    document.getElementById('arena-editor').value = p.starter;
+    document.getElementById('arena-hints-box').innerHTML = '';
+    document.getElementById('btn-arena-hint').textContent = `💡 Наводка (шаг 1/${p.hints.length})`;
+
+    const con = document.getElementById('arena-console');
+    con.className = 'console-box';
+    con.textContent = 'Напиши решение и нажми «Проверить» — запущу настоящие тесты assert_eq! на rustc.';
+    mainScroll.scrollTop = 0;
+  }
+
+  function renderArenaTags() {
+    const tags = ['Все', ...new Set(PROBLEMS.map(p => p.tag))];
+    const row = document.getElementById('arena-tag-filters');
+    row.innerHTML = '';
+    tags.forEach(tag => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `filter-chip ${arenaTagFilter === tag ? 'is-active' : ''}`;
+      b.textContent = tag;
+      b.addEventListener('click', () => {
+        arenaTagFilter = tag;
+        renderArenaTags();
+        renderArenaList();
+      });
+      row.appendChild(b);
+    });
+  }
+
+  function renderArenaList() {
+    const solved = prog.arenaDone.length;
+    document.getElementById('arena-count-badge').textContent = `${solved} / ${PROBLEMS.length}`;
+    document.getElementById('arena-progress-fill').style.width = `${Math.round((solved / PROBLEMS.length) * 100)}%`;
+
+    const q = (document.getElementById('arena-search').value || '').trim().toLowerCase();
+    const list = document.getElementById('arena-problems-list');
+    list.innerHTML = '';
+
+    const filtered = PROBLEMS.filter(p => {
+      if (arenaDiffFilter === 'Unsolved' && prog.arenaDone.includes(p.id)) return false;
+      else if (arenaDiffFilter !== 'Все' && arenaDiffFilter !== 'Unsolved' && p.diff !== arenaDiffFilter) return false;
+      if (arenaTagFilter !== 'Все' && p.tag !== arenaTagFilter) return false;
+      if (q) {
+        const hay = `${p.num} ${p.title} ${p.tag} ${p.diff}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      list.innerHTML = `<p class="muted" style="text-align:center; padding:16px;">По этому фильтру задач нет.</p>`;
+      return;
+    }
+
+    filtered.forEach(p => {
+      const done = prog.arenaDone.includes(p.id);
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = `arena-row ${done ? 'is-solved' : ''}`;
+      row.innerHTML = `
+        <div>
+          <strong>${done ? '✅' : '▫️'} #${p.num} ${p.title}</strong>
+          <div class="muted" style="font-size:12px;">${p.tag}</div>
+        </div>
+        <span class="badge diff-${p.diff}">${p.diff}</span>
+      `;
+      row.addEventListener('click', () => openArenaProblem(p.id));
+      list.appendChild(row);
+    });
+  }
+
+  document.getElementById('arena-diff-filters').addEventListener('click', e => {
+    const btn = e.target.closest('[data-diff]');
+    if (!btn) return;
+    arenaDiffFilter = btn.dataset.diff;
+    document.querySelectorAll('#arena-diff-filters .filter-chip').forEach(b => {
+      b.classList.toggle('is-active', b.dataset.diff === arenaDiffFilter);
+    });
+    renderArenaList();
+  });
+
+  document.getElementById('arena-search').addEventListener('input', renderArenaList);
+  document.getElementById('btn-arena-back').addEventListener('click', showArenaList);
+
+  document.getElementById('btn-arena-reset').addEventListener('click', () => {
+    document.getElementById('arena-editor').value = getCurrentArenaProblem().starter;
+  });
+
+  document.getElementById('btn-arena-hint').addEventListener('click', () => {
+    const p = getCurrentArenaProblem();
+    if (arenaHintLevel >= p.hints.length) return;
+    const box = document.getElementById('arena-hints-box');
+    const card = document.createElement('div');
+    card.className = 'hint-card';
+    card.textContent = `💡 Наводка ${arenaHintLevel + 1}: ${p.hints[arenaHintLevel]}`;
+    box.appendChild(card);
+    arenaHintLevel += 1;
+    const btn = document.getElementById('btn-arena-hint');
+    btn.textContent = arenaHintLevel >= p.hints.length
+      ? '💡 Все 3 наводки открыты'
+      : `💡 Наводка (шаг ${arenaHintLevel + 1}/${p.hints.length})`;
+  });
+
+  document.getElementById('btn-arena-run').addEventListener('click', () => {
+    const p = getCurrentArenaProblem();
+    const userCode = document.getElementById('arena-editor').value;
+    const fullCode = `${userCode}\n\n${p.testHarness}`;
+    const con = document.getElementById('arena-console');
+    con.className = 'console-box';
+    con.textContent = `🦀 Запускаю тесты #${p.num} через rustc…`;
+
+    setTimeout(() => {
+      if (!hasBridge() || typeof window.RustBridge.runRustCode !== 'function') {
+        con.textContent = 'На телефоне отправит решение + assert_eq! тесты в официальный компилятор rustc.';
+        return;
+      }
+      try {
+        const res = JSON.parse(window.RustBridge.runRustCode(fullCode));
+        if (res.ok && res.success) {
+          const out = normalizeOut(res.stdout);
+          if (out.includes('ALL_TESTS_PASSED')) {
+            con.className = 'console-box is-ok';
+            const xpGain = p.diff === 'Hard' ? 120 : (p.diff === 'Medium' ? 75 : 45);
+            let msg = `✅ ALL TESTS PASSED! (#${p.num} ${p.title})`;
+            if (!prog.arenaDone.includes(p.id)) {
+              prog.arenaDone.push(p.id);
+              prog.xp += xpGain;
+              recordDailySolve();
+              renderMap();
+              renderArenaList();
+              document.getElementById('arena-solve-diff').textContent = `${p.diff} • ✅ Решено`;
+              msg += `\n🎉 Задача зачтена в 14-дневный спринт! +${xpGain} XP`;
+            }
+            lastArenaErr = '';
+            con.textContent = msg;
+          } else {
+            con.className = 'console-box is-err';
+            con.textContent = `⚠ Вывод без ALL_TESTS_PASSED:\n${out}`;
+          }
+        } else if (res.ok) {
+          con.className = 'console-box is-err';
+          lastArenaErr = res.stderr || 'Ошибка теста';
+          con.textContent = `❌ Тест / rustc не прошёл:\n${lastArenaErr}${explainCompilerError(lastArenaErr)}`;
+        } else {
+          con.className = 'console-box is-err';
+          con.textContent = res.message || 'Для полного запуска assert_eq! нужен интернет (наводки 1–3 работают офлайн).';
+        }
+      } catch (_) {
+        con.className = 'console-box is-err';
+        con.textContent = 'Ошибка запуска тестов';
+      }
+    }, 30);
+  });
+
+  document.getElementById('btn-arena-ai').addEventListener('click', () => {
+    const p = getCurrentArenaProblem();
+    const ctx = `Задача Арены #${p.num}: ${p.title} (${p.diff})\nУсловие: ${p.prompt.replace(/<[^>]+>/g, '')}\nМой код:\n${document.getElementById('arena-editor').value}\nОшибка/Тест:\n${lastArenaErr}`;
+    selectTab('tab-mentor');
+    setAiSandboxView('ai');
+    sendMentorQuestion('Я застрял в этой задаче. Подскажи, пожалуйста, потихоньку — без готового решения целиком!', ctx);
+  });
+
+  // === 14-DAY DUOLINGO SPRINT ===
+  function currentSprintDayNum() {
+    const elapsedDays = Math.floor(Math.max(0, Date.now() - prog.sprintStartMs) / 86400000);
+    return Math.min(14, Math.max(1, elapsedDays + 1));
+  }
+
+  function renderSprint() {
+    const dayNum = currentSprintDayNum();
+    const todayInfo = SPRINT_DAYS[dayNum - 1] || SPRINT_DAYS[0];
+    const todayCount = prog.dailyCounts[todayStr()] || 0;
+    const goal = todayInfo.dailyGoal;
+    const pct = Math.min(100, Math.round((todayCount / goal) * 100));
+
+    document.getElementById('sprint-day-badge').textContent = `День ${dayNum} / 14`;
+    document.getElementById('sprint-today-goal').textContent = `Сегодня: ${todayInfo.target}`;
+    document.getElementById('sprint-today-fill').style.width = `${pct}%`;
+    document.getElementById('sprint-today-stats').textContent = `Решено сегодня: ${todayCount} / ${goal} • Серия: ${prog.streak} дн. 🔥`;
+
+    document.getElementById('opt-notify-enabled').checked = prog.notifyEnabled;
+    document.getElementById('opt-notify-time').value = `${String(prog.notifyHour).padStart(2, '0')}:${String(prog.notifyMin).padStart(2, '0')}`;
+
+    const list = document.getElementById('sprint-days-list');
+    list.innerHTML = '';
+    SPRINT_DAYS.forEach(d => {
+      const card = document.createElement('div');
+      card.className = `sprint-day-card ${d.day === dayNum ? 'is-today' : ''}`;
+      const statusTag = d.day < dayNum ? '✔ Пройден день' : (d.day === dayNum ? '🔥 СЕГОДНЯ' : `План: ${d.dailyGoal} задач`);
+      card.innerHTML = `
+        <div class="level-head">
+          <strong>${d.title}</strong>
+          <span class="badge">${statusTag}</span>
+        </div>
+        <p class="muted" style="margin:6px 0 8px;">${d.target}</p>
+        <div class="btn-row">
+          <button type="button" class="chip-btn" data-sprint-lvl="${d.levelHint}">📖 Урок</button>
+          <button type="button" class="chip-btn" data-sprint-tag="${d.arenaTag}">⚔ Задачи (${d.arenaTag})</button>
+        </div>
+      `;
+      card.querySelector('[data-sprint-lvl]').addEventListener('click', () => openLesson(d.levelHint, 0, 'theory'));
+      card.querySelector('[data-sprint-tag]').addEventListener('click', () => {
+        arenaTagFilter = d.arenaTag;
+        arenaDiffFilter = 'Все';
+        renderArenaTags();
+        showArenaList();
+        selectTab('tab-arena');
+      });
+      list.appendChild(card);
+    });
+  }
+
+  document.getElementById('btn-notify-perm').addEventListener('click', () => {
+    const fb = document.getElementById('notify-feedback');
+    if (hasBridge() && typeof window.RustBridge.hasNotificationPermission === 'function') {
+      if (window.RustBridge.hasNotificationPermission()) {
+        fb.textContent = 'Разрешение на уведомления уже выдано ✅';
+      } else {
+        window.RustBridge.requestNotificationPermission();
+        fb.textContent = 'Подтверди разрешение на уведомления в системном окне.';
+      }
+    } else {
+      fb.textContent = 'Доступно на Android.';
+    }
+  });
+
+  document.getElementById('btn-save-notify').addEventListener('click', () => {
+    const enabled = document.getElementById('opt-notify-enabled').checked;
+    const timeStr = document.getElementById('opt-notify-time').value || '19:00';
+    const [hStr, mStr] = timeStr.split(':');
+    const h = Math.max(0, Math.min(23, parseInt(hStr, 10) || 19));
+    const m = Math.max(0, Math.min(59, parseInt(mStr, 10) || 0));
+
+    prog.notifyEnabled = enabled;
+    prog.notifyHour = h;
+    prog.notifyMin = m;
+    saveProgress();
+
+    const fb = document.getElementById('notify-feedback');
+    if (hasBridge() && typeof window.RustBridge.configureDailyReminder === 'function') {
+      if (enabled && !window.RustBridge.hasNotificationPermission()) {
+        window.RustBridge.requestNotificationPermission();
+      }
+      const res = JSON.parse(window.RustBridge.configureDailyReminder(enabled, h, m));
+      fb.textContent = res.message || 'Сохранено!';
+    } else {
+      fb.textContent = `Сохранено (${h}:${String(m).padStart(2, '0')})`;
+    }
+  });
+
+  document.getElementById('btn-test-notify').addEventListener('click', () => {
+    const fb = document.getElementById('notify-feedback');
+    if (hasBridge() && typeof window.RustBridge.sendTestSprintNotification === 'function') {
+      if (!window.RustBridge.hasNotificationPermission()) {
+        window.RustBridge.requestNotificationPermission();
+        fb.textContent = 'Сначала разреши уведомления и нажми «Тест» ещё раз!';
+        return;
+      }
+      window.RustBridge.sendTestSprintNotification();
+      fb.textContent = 'Отправил уведомление в шторку! Потяни шторку вниз 🦀';
+    }
+  });
+
+  // === SANDBOX & AI MENTOR ===
+  function setAiSandboxView(mode) {
+    document.getElementById('sub-btn-ai').classList.toggle('is-active', mode === 'ai');
+    document.getElementById('sub-btn-sandbox').classList.toggle('is-active', mode === 'sandbox');
+    document.getElementById('view-ai').hidden = mode !== 'ai';
+    document.getElementById('view-sandbox').hidden = mode !== 'sandbox';
+  }
+  document.getElementById('sub-btn-ai').addEventListener('click', () => setAiSandboxView('ai'));
+  document.getElementById('sub-btn-sandbox').addEventListener('click', () => setAiSandboxView('sandbox'));
+
   const sandboxEd = document.getElementById('sandbox-editor');
   const sandboxCon = document.getElementById('sandbox-console');
   sandboxEd.value = PRESETS[0].code;
@@ -480,10 +830,7 @@
     sandboxCon.className = 'console-box';
     sandboxCon.textContent = '🦀 Компиляция rustc…';
     setTimeout(() => {
-      if (!hasBridge()) {
-        sandboxCon.textContent = 'На телефоне выполнит код через rustc.';
-        return;
-      }
+      if (!hasBridge()) return;
       try {
         const res = JSON.parse(window.RustBridge.runRustCode(code));
         if (res.ok && res.success) {
@@ -503,14 +850,14 @@
     }, 30);
   });
 
-  // OTA Updates check
   document.getElementById('btn-ota-check').addEventListener('click', () => {
     const line = document.getElementById('ota-status-line');
     line.hidden = false;
+    selectTab('tab-map');
     line.textContent = 'Проверяю GitHub Releases (mastermindexperience/rustrush)…';
     setTimeout(() => {
       if (!hasBridge() || typeof window.RustBridge.checkUpdates !== 'function') {
-        line.textContent = 'Установлена версия v2.0.0';
+        line.textContent = 'Установлена версия v3.0.0';
         return;
       }
       try {
@@ -532,7 +879,6 @@
     }, 30);
   });
 
-  // AI Mentor
   const mentorKeyInput = document.getElementById('mentor-key');
   const mentorLog = document.getElementById('mentor-chat-log');
   const mentorInput = document.getElementById('mentor-input');
@@ -568,12 +914,7 @@
     renderChat();
     mentorInput.value = '';
 
-    if (!hasBridge()) {
-      prog.chat.push({ role: 'bot', text: 'На телефоне отправит вопрос в Gemini 2.5 Flash.' });
-      renderChat();
-      return;
-    }
-
+    if (!hasBridge()) return;
     setTimeout(() => {
       try {
         const res = JSON.parse(window.RustBridge.askAiMentor(prog.apiKey, extraContext, q));
@@ -593,12 +934,13 @@
   document.getElementById('btn-ask-error').addEventListener('click', () => {
     const ctx = buildTaskContext();
     selectTab('tab-mentor');
-    sendMentorQuestion('Объясни, что не так в моей задаче и дай подсказку без готового ответа.', ctx);
+    setAiSandboxView('ai');
+    sendMentorQuestion('Объясни, что не так в моей задаче и дай наводку без спойлера.', ctx);
   });
 
   document.getElementById('btn-sandbox-ai').addEventListener('click', () => {
     const ctx = `Код из Песочницы:\n${sandboxEd.value}\nКонсоль:\n${sandboxCon.textContent}`;
-    selectTab('tab-mentor');
+    setAiSandboxView('ai');
     sendMentorQuestion('Разбери мой код из песочницы и подскажи, как улучшить.', ctx);
   });
 
@@ -608,10 +950,14 @@
   });
 
   document.getElementById('btn-copy-prompt').addEventListener('click', () => {
-    const txt = `Помоги разобраться с Rust!\n${buildTaskContext()}`;
+    const p = getCurrentArenaProblem();
+    const isArena = !document.getElementById('panel-arena').hidden;
+    const ctx = isArena
+      ? `Задача #${p.num}: ${p.title}\nКод:\n${document.getElementById('arena-editor').value}\nОшибка:\n${lastArenaErr}`
+      : buildTaskContext();
     if (hasBridge()) {
-      window.RustBridge.copyText(txt);
-      prog.chat.push({ role: 'bot', text: '📋 Скопировал задачу, код и ошибку в буфер — вставь в любой чат с ИИ!' });
+      window.RustBridge.copyText(`Помоги разобраться с Rust (дай мягкую подсказку без готового ответа)!\n${ctx}`);
+      prog.chat.push({ role: 'bot', text: '📋 Скопировал задачу, код и ошибку — вставь в любой чат с ИИ!' });
       saveProgress();
       renderChat();
     }
@@ -628,8 +974,17 @@
   });
 
   buildSymbolBar('task-symbol-bar', 'task-editor');
+  buildSymbolBar('arena-symbol-bar', 'arena-editor');
   buildSymbolBar('sandbox-symbol-bar', 'sandbox-editor');
   renderMap();
   renderLesson();
+  renderArenaTags();
+  renderArenaList();
+  renderSprint();
   renderChat();
+
+  if (hasBridge() && typeof window.RustBridge.consumeInitialTab === 'function') {
+    const initTab = window.RustBridge.consumeInitialTab();
+    if (initTab) window.selectRustTab(initTab);
+  }
 })();

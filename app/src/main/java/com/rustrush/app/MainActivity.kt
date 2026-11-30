@@ -28,11 +28,13 @@ import java.net.URLEncoder
 class MainActivity : Activity() {
 
     private var webView: WebView? = null
+    private var pendingTab: String = ""
 
     @SuppressLint("SetJavaScriptEnabled")
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingTab = intent?.getStringExtra("open_tab").orEmpty()
 
         window.statusBarColor = Color.parseColor("#0C0D12")
         window.navigationBarColor = Color.parseColor("#0C0D12")
@@ -60,6 +62,10 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        val tab = intent.getStringExtra("open_tab").orEmpty()
+        if (tab.isNotBlank()) {
+            webView?.evaluateJavascript("window.selectRustTab && window.selectRustTab('$tab');", null)
+        }
         handleInstallIntent(intent)
     }
 
@@ -309,8 +315,8 @@ class MainActivity : Activity() {
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 }
                 val prompt = buildString {
-                    append("Ты — крутой наставник RustRush (как в JavaRush, с юмором, простыми аналогиями и чёткими примерами).\n")
-                    append("Отвечай по-русски, коротко и понятно. Если есть ошибка компилятора rustc, объясни простыми словами почему Borrow Checker или типы ругаются и дай подсказку.\n\n")
+                    append("Ты — крутой наставник RustRush (как в JavaRush и Duolingo).\n")
+                    append("Твоя главная фишка: если ученик тупит над задачей, НЕ вываливай готовое решение сразу! Подсказывай потихоньку — сначала направь мысль или объясни ошибку rustc, покажи только маленький фрагмент, дай дойти самому (если он прямо не попросил полный код).\n\n")
                     if (contextText.isNotBlank()) {
                         append("Контекст задачи и кода:\n").append(contextText).append("\n\n")
                     }
@@ -350,6 +356,48 @@ class MainActivity : Activity() {
                     put("message", "Ошибка сети: ${e.message}")
                 }.toString()
             }
+        }
+
+        @JavascriptInterface
+        fun consumeInitialTab(): String {
+            val t = pendingTab
+            pendingTab = ""
+            return t
+        }
+
+        @JavascriptInterface
+        fun hasNotificationPermission(): Boolean =
+            SprintReminderReceiver.hasNotifyPermission(this@MainActivity)
+
+        @JavascriptInterface
+        fun requestNotificationPermission() {
+            runOnUiThread {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 701)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun configureDailyReminder(enabled: Boolean, hour: Int, minute: Int): String {
+            return try {
+                SprintReminderReceiver.scheduleDaily(this@MainActivity, enabled, hour, minute)
+                val msg = if (enabled) {
+                    String.format("Напоминания включены на %02d:%02d каждый день 🔥", hour, minute)
+                } else {
+                    "Ежедневные напоминания отключены"
+                }
+                JSONObject().apply { put("ok", true); put("message", msg) }.toString()
+            } catch (e: Exception) {
+                JSONObject().apply { put("ok", false); put("message", "Ошибка: ${e.message}") }.toString()
+            }
+        }
+
+        @JavascriptInterface
+        fun sendTestSprintNotification() {
+            val raw = prefs.getString("progress_json", "{}") ?: "{}"
+            val state = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
+            SprintReminderReceiver.showSprintNotification(this@MainActivity, state)
         }
     }
 }
