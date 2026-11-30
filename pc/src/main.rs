@@ -114,20 +114,46 @@ fn enriched_path() -> String {
     parts.join(";")
 }
 
+fn find_bin_in_dir(dir: &Path, bin: &str) -> Option<PathBuf> {
+    let lower = bin.to_ascii_lowercase();
+    if lower.ends_with(".exe") || lower.ends_with(".cmd") || lower.ends_with(".bat") || lower.ends_with(".com") {
+        let exact = dir.join(bin);
+        if exact.is_file() {
+            return Some(exact);
+        }
+    }
+    for ext in [".exe", ".cmd", ".bat", ".com"] {
+        let cand = dir.join(format!("{bin}{ext}"));
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
 fn find_tool(bin: &str) -> Option<PathBuf> {
     let path_env = enriched_path();
     for dir in path_env.split(';') {
         if dir.trim().is_empty() {
             continue;
         }
-        for ext in ["", ".exe", ".cmd", ".bat"] {
-            let cand = Path::new(dir).join(format!("{bin}{ext}"));
-            if cand.is_file() {
-                return Some(cand);
-            }
+        if let Some(p) = find_bin_in_dir(Path::new(dir), bin) {
+            return Some(p);
         }
     }
     None
+}
+
+fn build_tool_command(program: &str) -> Command {
+    let trimmed = program.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.ends_with(".cmd") || lower.ends_with(".bat") {
+        let mut cmd = no_win(Command::new("cmd"));
+        cmd.args(["/C", trimmed]);
+        cmd
+    } else {
+        no_win(Command::new(trimmed))
+    }
 }
 
 fn http_agent() -> &'static ureq::Agent {
@@ -150,7 +176,7 @@ fn emit_pc_log(proxy: &EventLoopProxy<AppEvent>, line: &str, replace_last: bool)
 }
 
 fn run_cmd_capture(program: &str, args: &[&str], cwd: Option<&Path>) -> (bool, String) {
-    let mut cmd = no_win(Command::new(program));
+    let mut cmd = build_tool_command(program);
     apply_storage_env(&mut cmd);
     cmd.args(args);
     if let Some(dir) = cwd {
@@ -172,7 +198,7 @@ fn run_cmd_stream(program: &str, args: &[&str], cwd: Option<&Path>, proxy: &Even
 }
 
 fn run_cmd_stream_env(program: &str, args: &[&str], cwd: Option<&Path>, extra_envs: &[(&str, &str)], proxy: &EventLoopProxy<AppEvent>) -> (bool, String) {
-    let mut cmd = no_win(Command::new(program));
+    let mut cmd = build_tool_command(program);
     apply_storage_env(&mut cmd);
     for (k, v) in extra_envs {
         cmd.env(k, v);
@@ -696,11 +722,8 @@ fn scan_dual_tool(bin: &str, flag: &str, custom_d: &str) -> Value {
 
     let probe = |dirs: &[String]| -> Option<PathBuf> {
         for d in dirs {
-            for ext in ["", ".exe", ".cmd", ".bat"] {
-                let p = Path::new(d).join(format!("{bin}{ext}"));
-                if p.is_file() {
-                    return Some(p);
-                }
+            if let Some(p) = find_bin_in_dir(Path::new(d), bin) {
+                return Some(p);
             }
         }
         None
@@ -725,10 +748,10 @@ fn scan_dual_tool(bin: &str, flag: &str, custom_d: &str) -> Value {
     };
 
     if let Some(p) = found_d.or(found_c) {
-        let (_, out) = run_cmd_capture(p.to_string_lossy().as_ref(), &[flag], None);
+        let (ok_ver, out) = run_cmd_capture(p.to_string_lossy().as_ref(), &[flag], None);
         let first = out.lines().next().unwrap_or("установлен").trim().to_string();
         json!({
-            "installed": true,
+            "installed": ok_ver,
             "where": where_str,
             "path": p.to_string_lossy(),
             "version": format!("[{where_str}] {first}")
@@ -1001,8 +1024,9 @@ fn install_tool(kind: &str, target_drive: &str, custom_d_base: &str, proxy: &Eve
             json!({ "ok": ok, "log": log })
         }
         "vscode_exts" => {
-            let code_bin = find_tool("code").map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "code".into());
+            let code_bin = resolve_vscode_bin(custom_d_base);
             let _ = fs::create_dir_all(&dp.vscode_ext_dir);
+            emit_pc_log(proxy, &format!("🔌 CLI VS Code: {code_bin}"), false);
             emit_pc_log(proxy, &format!("🔌 Папка плагинов VS Code: {}", dp.vscode_ext_dir), false);
             let exts = [
                 "rust-lang.rust-analyzer",
@@ -1044,6 +1068,24 @@ fn install_tool(kind: &str, target_drive: &str, custom_d_base: &str, proxy: &Eve
         }
         _ => json!({ "ok": false, "log": "Неизвестный инструмент" }),
     }
+}
+
+fn resolve_vscode_bin(custom_d: &str) -> String {
+    let up = env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
+    let dp_d = resolve_drive_paths("D", custom_d);
+    let dirs = [
+        format!("{}\\tools\\VSCode\\bin", dp_d.base),
+        format!("{up}\\AppData\\Local\\Programs\\Microsoft VS Code\\bin"),
+        "C:\\Program Files\\Microsoft VS Code\\bin".into(),
+    ];
+    for d in &dirs {
+        if let Some(p) = find_bin_in_dir(Path::new(d), "code") {
+            return p.to_string_lossy().into_owned();
+        }
+    }
+    find_tool("code")
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "code.cmd".into())
 }
 
 fn resolve_cargo_bin(dp: &DrivePaths) -> Option<String> {
@@ -1253,9 +1295,9 @@ fn handle_ipc_request(req: IpcReq, proxy: EventLoopProxy<AppEvent>) {
             "openInVscode" => {
                 let dir = req.args.first().and_then(|v| v.as_str()).unwrap_or("");
                 let custom_d = req.args.get(1).and_then(|v| v.as_str()).unwrap_or("");
-                let code_bin = find_tool("code").map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "code".into());
+                let code_bin = resolve_vscode_bin(custom_d);
                 let dp_d = resolve_drive_paths("D", custom_d);
-                let mut cmd = no_win(Command::new(code_bin));
+                let mut cmd = build_tool_command(&code_bin);
                 apply_storage_env(&mut cmd);
                 if Path::new(&dp_d.vscode_ext_dir).exists() {
                     cmd.args(["--extensions-dir", &dp_d.vscode_ext_dir]);
@@ -1342,5 +1384,27 @@ mod tests {
         assert!((200..400).contains(&resp.status()));
         let len: u64 = resp.header("Content-Length").and_then(|s| s.parse().ok()).unwrap_or(0);
         assert!(len > 1_000_000, "Expected rustup-init.exe > 1MB, got {len}");
+    }
+
+    #[test]
+    fn find_bin_skips_posix_script_and_runs_cmd() {
+        let dir = env::temp_dir().join(format!("rr_cmd_test_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        // Extensionless POSIX script like VS Code's `bin/code`
+        fs::write(dir.join("code"), "#!/usr/bin/env sh\necho posix\n").unwrap();
+        // Windows batch launcher like VS Code's `bin/code.cmd`
+        fs::write(dir.join("code.cmd"), "@echo off\r\necho WIN_CMD_OK %1\r\n").unwrap();
+
+        let resolved = find_bin_in_dir(&dir, "code").expect("must find code.cmd");
+        assert!(
+            resolved.to_string_lossy().to_ascii_lowercase().ends_with("code.cmd"),
+            "Expected code.cmd instead of extensionless POSIX script, got {:?}",
+            resolved
+        );
+
+        let (ok, out) = run_cmd_capture(resolved.to_string_lossy().as_ref(), &["--version"], None);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(ok, "cmd /C code.cmd must succeed, output: {out}");
+        assert!(out.contains("WIN_CMD_OK --version"), "Unexpected output: {out}");
     }
 }
