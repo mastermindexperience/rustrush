@@ -80,6 +80,12 @@
 
       <div class="card">
         <h2 class="level-title" style="margin-top:0;">1. Язык Rust, Компоненты и IDE</h2>
+        <div class="btn-row" style="align-items:center; margin-bottom:8px;">
+          <span class="muted" style="font-size:12px;">Куда ставить и качать:</span>
+          <button type="button" class="chip-btn" data-drive-opt="C">💿 На диск C:</button>
+          <button type="button" class="chip-btn is-active" data-drive-opt="D">💾 На диск D:</button>
+          <span class="badge diff-Easy" id="pc-drive-hint-1">D:\RustDev</span>
+        </div>
         <div class="btn-row">
           <button type="button" class="btn-primary" data-pc-install="rust_gnu">🦀 Установить Rust (GNU — без 6GB VS)</button>
           <button type="button" class="btn-secondary" data-pc-install="rust_msvc">🦀 Rust (winget MSVC)</button>
@@ -101,6 +107,12 @@
 
       <div class="card">
         <h2 class="level-title" style="margin-top:0;">2. Скачать Фреймворки и Крейты (crates.io)</h2>
+        <div class="btn-row" style="align-items:center; margin-bottom:8px;">
+          <span class="muted" style="font-size:12px;">Кэш Cargo и скачивание:</span>
+          <button type="button" class="chip-btn" data-drive-opt="C">💿 На диск C:</button>
+          <button type="button" class="chip-btn is-active" data-drive-opt="D">💾 На диск D:</button>
+          <span class="badge diff-Easy" id="pc-drive-hint-2">D:\RustDev\cargo</span>
+        </div>
         <label for="pc-project-dir" class="muted">Папка Cargo-проекта:</label>
         <div class="btn-row" style="margin-top:4px;">
           <input type="text" id="pc-project-dir" class="text-input" style="flex:1;" placeholder="C:\\Users\\...\\RustProjects\\my_rust_app">
@@ -146,7 +158,53 @@
     const pcCon = document.getElementById('pc-console');
     const pcLive = document.getElementById('pc-live-status');
     const dirInput = document.getElementById('pc-project-dir');
+    const baseInput = document.getElementById('pc-base-dir');
+    const driveHint1 = document.getElementById('pc-drive-hint-1');
+    const driveHint2 = document.getElementById('pc-drive-hint-2');
+    let targetDrive = 'D';
+    let lastDefaultProjectC = '';
     let logLines = [];
+
+    function getCustomD() {
+      const raw = (baseInput && baseInput.value ? baseInput.value : '').trim().replace(/[\\/]+$/, '');
+      return raw || 'D:\\RustDev';
+    }
+
+    function updateDriveUi(updateProjectPath) {
+      const customD = getCustomD();
+      panel.querySelectorAll('[data-drive-opt]').forEach(btn => {
+        const active = btn.dataset.driveOpt === targetDrive;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      if (driveHint1) {
+        driveHint1.textContent = targetDrive === 'D' ? customD : 'C:\\Users\\... (.rustup / AppData)';
+        driveHint1.className = `badge ${targetDrive === 'D' ? 'diff-Easy' : 'diff-Medium'}`;
+      }
+      if (driveHint2) {
+        driveHint2.textContent = targetDrive === 'D' ? `${customD}\\cargo` : 'C:\\Users\\...\\.cargo';
+        driveHint2.className = `badge ${targetDrive === 'D' ? 'diff-Easy' : 'diff-Medium'}`;
+      }
+      if (updateProjectPath) {
+        const cur = dirInput.value.trim();
+        const isAutoPath = !cur || cur.endsWith('\\RustProjects\\my_rust_app') || cur.endsWith('\\projects\\my_rust_app');
+        if (isAutoPath) {
+          dirInput.value = targetDrive === 'D'
+            ? `${customD}\\projects\\my_rust_app`
+            : (lastDefaultProjectC || cur || 'C:\\RustProjects\\my_rust_app');
+        }
+      }
+    }
+
+    panel.querySelectorAll('[data-drive-opt]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        targetDrive = btn.dataset.driveOpt === 'C' ? 'C' : 'D';
+        updateDriveUi(true);
+      });
+    });
+    if (baseInput) {
+      baseInput.addEventListener('input', () => updateDriveUi(false));
+    }
 
     window.__pcStreamLog = function (line, replaceLast) {
       if (!pcCon || !pcLive) return;
@@ -163,26 +221,30 @@
     };
 
     async function refreshEnv() {
-      const env = await rpc('scanPcEnv');
-      const baseInput = document.getElementById('pc-base-dir');
+      const env = await rpc('scanPcEnv', getCustomD());
       const storageBadge = document.getElementById('pc-storage-badge');
       if (env.customBaseDir) {
         baseInput.value = env.customBaseDir;
         storageBadge.textContent = `Активно: ${env.customBaseDir}`;
         storageBadge.className = 'badge diff-Easy';
       } else {
-        storageBadge.textContent = 'C: (по умолчанию)';
+        storageBadge.textContent = 'C: (по умолчанию, настроен выбор C/D)';
         storageBadge.className = 'badge diff-Medium';
       }
-      if ((!dirInput.value || dirInput.value.includes('RustProjects')) && env.defaultProjectDir) {
-        dirInput.value = env.defaultProjectDir;
+      if (env.defaultProjectDir && !env.defaultProjectDir.includes('\\projects\\')) {
+        lastDefaultProjectC = env.defaultProjectDir;
       }
+      if (!dirInput.value || dirInput.value.includes('RustProjects')) {
+        dirInput.value = targetDrive === 'D' ? `${getCustomD()}\\projects\\my_rust_app` : (env.defaultProjectDir || '');
+      }
+      updateDriveUi(false);
       const grid = document.getElementById('pc-env-grid');
       const items = [
         ['rustc', env.rustc],
         ['cargo', env.cargo],
         ['rustup', env.rustup],
         ['VS Code', env.code],
+        ['Плагины VSC', env.vsc_exts || { installed: false, version: 'не проверено' }],
         ['Git', env.git],
         ['winget', env.winget]
       ];
@@ -200,7 +262,7 @@
     document.getElementById('pc-btn-rescan').addEventListener('click', refreshEnv);
 
     document.getElementById('pc-btn-migrate-d').addEventListener('click', async () => {
-      const target = document.getElementById('pc-base-dir').value.trim() || 'D:\\RustDev';
+      const target = getCustomD();
       logLines = [`💾 Настраиваю и переношу всё в ${target}…`];
       pcLive.hidden = false;
       pcLive.textContent = logLines[0];
@@ -210,60 +272,62 @@
       pcCon.className = `console-box ${res.ok ? 'is-ok' : 'is-err'}`;
       pcCon.textContent = res.log || (res.ok ? 'Готово!' : 'Ошибка переноса');
       pcLive.textContent = res.ok ? `✅ Теперь всё качается в ${res.baseDir}` : `❌ ${res.log}`;
+      if (res.ok) targetDrive = 'D';
       if (res.defaultProjectDir) dirInput.value = res.defaultProjectDir;
       pcCon.scrollTop = pcCon.scrollHeight;
       refreshEnv();
     });
 
     document.getElementById('pc-btn-open-base').addEventListener('click', () => {
-      const target = document.getElementById('pc-base-dir').value.trim() || 'D:\\RustDev';
-      rpc('openFolder', target);
+      rpc('openFolder', getCustomD());
     });
 
     panel.querySelectorAll('[data-pc-install]').forEach(btn => {
       btn.addEventListener('click', async () => {
         const kind = btn.dataset.pcInstall;
-        logLines = [`⏳ Запускаю задачу (${kind})…`];
+        const customD = getCustomD();
+        logLines = [`⏳ Запускаю задачу (${kind}) → Диск ${targetDrive}: (${targetDrive === 'D' ? customD : 'C:'})…`];
         pcLive.hidden = false;
         pcLive.textContent = logLines[0];
         pcCon.className = 'console-box';
         pcCon.textContent = logLines[0];
-        const res = await rpc('installTool', kind);
+        const res = await rpc('installTool', kind, targetDrive, customD);
         pcCon.className = `console-box ${res.ok ? 'is-ok' : 'is-err'}`;
         if (!res.ok) {
           logLines.push(res.log || 'Ошибка установки');
           pcCon.textContent = logLines.join('\n');
         }
-        pcLive.textContent = res.ok ? '✅ Установка завершена!' : `❌ ${res.log || 'Ошибка'}`;
+        pcLive.textContent = res.ok ? `✅ Установка на диск ${targetDrive}: завершена!` : `❌ ${res.log || 'Ошибка'}`;
         pcCon.scrollTop = pcCon.scrollHeight;
         refreshEnv();
       });
     });
 
     document.getElementById('pc-btn-init-proj').addEventListener('click', async () => {
-      logLines = ['⏳ Создаю Cargo-проект…'];
+      logLines = [`⏳ Создаю Cargo-проект (Диск ${targetDrive}:)…`];
       pcLive.hidden = false;
       pcLive.textContent = logLines[0];
       pcCon.className = 'console-box';
       pcCon.textContent = logLines[0];
-      const res = await rpc('ensureCargoProject', dirInput.value);
+      const res = await rpc('ensureCargoProject', dirInput.value, targetDrive, getCustomD());
       pcCon.className = `console-box ${res.ok ? 'is-ok' : 'is-err'}`;
       pcCon.textContent = res.log || 'Готово';
       pcLive.textContent = res.ok ? '✅ Проект готов' : `❌ ${res.log}`;
     });
 
     async function addCrate(spec) {
-      logLines = [`⬇ Запускаю: cargo add ${spec}…`];
+      const customD = getCustomD();
+      logLines = [`⬇ [Диск ${targetDrive}:] Запускаю: cargo add ${spec}…`];
       pcLive.hidden = false;
       pcLive.textContent = logLines[0];
       pcCon.className = 'console-box';
       pcCon.textContent = logLines[0];
-      const res = await rpc('cargoAddCrate', dirInput.value, spec);
+      const res = await rpc('cargoAddCrate', dirInput.value, spec, targetDrive, customD);
       pcCon.className = `console-box ${res.ok ? 'is-ok' : 'is-err'}`;
       if (res.log) {
         pcCon.textContent = res.log;
       }
-      pcLive.textContent = res.ok ? `✅ Подключён крейт: ${spec}` : '❌ Ошибка cargo add (см. консоль ниже)';
+      pcLive.textContent = res.ok ? `✅ Подключён крейт: ${spec} (${targetDrive}:)` : '❌ Ошибка cargo add (см. консоль ниже)';
       pcCon.scrollTop = pcCon.scrollHeight;
     }
 
@@ -280,7 +344,7 @@
       rpc('openFolder', dirInput.value);
     });
     document.getElementById('pc-btn-open-vsc').addEventListener('click', () => {
-      rpc('openInVscode', dirInput.value);
+      rpc('openInVscode', dirInput.value, getCustomD());
     });
 
     // Add quick jump pill on Map for Desktop users

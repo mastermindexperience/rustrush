@@ -895,7 +895,7 @@
       line.textContent = 'Проверяю GitHub Releases (mastermindexperience/rustrush)…';
     }
     if (!hasBridge()) {
-      if (!silent) line.textContent = 'Установлена версия v3.3.0';
+      if (!silent) line.textContent = 'Установлена версия v3.4.0';
       return;
     }
     try {
