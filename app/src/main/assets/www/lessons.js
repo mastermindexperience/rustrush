@@ -3,26 +3,27 @@ window.RUST_LEVELS = [
     id: 0,
     badge: "LVL 0",
     title: "Пробуждение на Cargo Bay",
-    subtitle: "fn main(), макрос println!, {} и отладочный {:?}",
-    story: "Краб Ferris-01 очнулся на обесточенной станции Cargo Bay. Главный терминал ждёт первую команду на чистом Rust, чтобы запустить питание отсеков!",
+    subtitle: "fn main(), зачем (), {}, {:?}, кавычки \"\" и точка с запятой ';'",
+    story: "Краб Ferris-01 очнулся на обесточенной станции Cargo Bay. Начни с самых базовых кирпичиков Rust — без лишней магии и путаницы!",
     theory: [
       {
-        heading: "1. Точка входа fn main()",
-        text: "Любая программа начинается с <mark class=\"hl-rust\">fn main() { ... }</mark>. Без неё компилятор <code>rustc</code> даже не поймёт, откуда стартовать."
+        heading: "1. Точка входа fn main() { ... }",
+        text: "Любая программа начинается с <mark class=\"hl-rust\">fn main() { ... }</mark>. Круглые скобки <code>()</code> после имени функции обязательны (тут были бы параметры, сейчас их нет — как <code>main(...)</code> в Java), а внутри фигурных <code>{ ... }</code> пишется код. Каждая обычная команда заканчивается точкой с запятой <code>;</code>."
       },
       {
-        heading: "2. Почему println! с восклицательным знаком?",
-        text: "Знак <mark class=\"hl-warn\">!</mark> означает <b>макрос</b> — он разворачивается в машинный код ещё на этапе компиляции и проверяет все твои <code>{}</code> заранее! Обычные функции так не умеют."
+        heading: "2. Вывод простого текста: println!(\"...\");",
+        text: "Чтобы напечатать готовую строку, пишем <mark class=\"hl-tip\">println!(\"Привет!\");</mark>. Знак <code>!</code> означает макрос, <code>(...)</code> передаёт ему текст, а <code>\"...\"</code> — сама строка. <b>Важно:</b> если ты просто печатаешь текст без переменных, никаких <code>{}</code> внутри кавычек писать <b>не нужно</b>!"
       },
       {
-        heading: "3. Форматирование {} и отладка {:?}",
-        text: "<mark class=\"hl-tip\">{}</mark> печатает красиво (Display), а <mark class=\"hl-tip\">{:?}</mark> печатает «технический вид» для отладки (Debug) — например целые массивы <code>[1, 2, 3]</code> или структуры."
+        heading: "3. Когда нужны {} и {:?}",
+        text: "<mark class=\"hl-warn\">{}</mark> внутри строки — это «окошко», куда подставляется переменная: <code>println!(\"Корабль: {}\", ship);</code>. А <mark class=\"hl-tip\">{:?}</mark> (режим отладки Debug) нужен для структур и массивов вроде <code>[1, 2, 3]</code>, потому что обычные <code>{}</code> не умеют печатать целый массив."
       }
     ],
     trace: {
-      title: "Как работает println! шаг за шагом",
+      title: "Когда без {}, а когда с {} и {:?}",
       lines: [
         "fn main() {",
+        "    println!(\"Питание включено!\");",
         "    let ship = \"Cargo-7\";",
         "    let engines = [100, 98];",
         "    println!(\"Корабль: {}\", ship);",
@@ -30,34 +31,46 @@ window.RUST_LEVELS = [
         "}"
       ],
       steps: [
-        { line: 0, state: "Старт main()", out: "", note: "Вход в главную функцию программы." },
-        { line: 1, state: "ship = \"Cargo-7\"", out: "", note: "В стек кладётся ссылка &str на строку." },
-        { line: 2, state: "engines = [100, 98]", out: "", note: "Фиксированный массив из 2 чисел на стеке." },
-        { line: 3, state: "Display {}", out: "Корабль: Cargo-7", note: "Макрос подставляет ship вместо {}." },
-        { line: 4, state: "Debug {:?}", out: "Двигатели: [100, 98]", note: "{:?} умеет распечатать целый массив целиком!" }
+        { line: 0, state: "Старт main()", out: "", note: "() у main пустые — входных аргументов нет." },
+        { line: 1, state: "Обычный текст", out: "Питание включено!", note: "Просто текст -> {} не нужны, нужны только () у println! и кавычки \"\"." },
+        { line: 2, state: "ship = \"Cargo-7\"", out: "", note: "Сохранили текст в переменную ship." },
+        { line: 3, state: "engines = [100, 98]", out: "", note: "Массив из двух чисел." },
+        { line: 4, state: "Подстановка {}", out: "Корабль: Cargo-7", note: "{} заменились на значение переменной ship." },
+        { line: 5, state: "Отладка {:?}", out: "Двигатели: [100, 98]", note: "{:?} распечатал целый массив!" }
       ]
     },
     tasks: [
       {
         id: "l0_t1",
         xp: 40,
-        title: "Миссия 0.1: Сигнал бедствия",
-        prompt: "Выведи на экран точную строку: <code>Ferris ready!</code>",
+        title: "Миссия 0.1: Просто текст через println!",
+        prompt: "Выведи точную строку: <code>Ferris ready!</code><br><small>Переменных тут нет, поэтому внутри кавычек <code>{}</code> не нужны — только <code>println!(\"...\");</code> с круглыми скобками <code>()</code> и <code>;</code>.</small>",
         hint: "<code>println!(\"Ferris ready!\");</code>",
-        starter: "fn main() {\n    // Напиши println! ниже:\n    \n}",
+        starter: "fn main() {\n    // Выведи Ferris ready! с помощью println!(...):\n    \n}",
         expectedStdout: "Ferris ready!",
         requiredTokens: ["println!", "Ferris ready!"],
         offlineHintCheck: code => /println!\s*\(\s*"Ferris ready!"\s*\)\s*;/.test(code)
       },
       {
         id: "l0_t2",
-        xp: 50,
-        title: "Миссия 0.2: Два кресла {} и {:?}",
-        prompt: "Выведи имя корабля и массив модулей через <code>{}</code> и <code>{:?}</code>: <code>Cargo-7 :: [1, 2, 3]</code>",
+        xp: 45,
+        title: "Миссия 0.2: Подстановка переменной в {}",
+        prompt: "Теперь дана переменная <code>pilot = \"Ferris\"</code>. Подставь её в строку через окошко <code>{}</code>, чтобы вывелось: <code>Пилот: Ferris</code>",
+        hint: "<code>println!(\"Пилот: {}\", pilot);</code>",
+        starter: "fn main() {\n    let pilot = \"Ferris\";\n    println!(\"Пилот: ...\", pilot);\n}",
+        expectedStdout: "Пилот: Ferris",
+        requiredTokens: ["{}", "pilot"],
+        offlineHintCheck: code => /println!\s*\(\s*"Пилот:\s*\{\}"\s*,\s*pilot\s*\)/.test(code)
+      },
+      {
+        id: "l0_t3",
+        xp: 55,
+        title: "Миссия 0.3: Строка {} и массив {:?}",
+        prompt: "Обычные <code>{}</code> массив не напечатают — используй <code>{}</code> для имени корабля <code>ship</code> и <code>{:?}</code> для массива <code>mods</code>: <code>Cargo-7 :: [1, 2, 3]</code>",
         hint: "<code>println!(\"{} :: {:?}\", ship, mods);</code>",
         starter: "fn main() {\n    let ship = \"Cargo-7\";\n    let mods = [1, 2, 3];\n    println!(\"...\", ship, mods);\n}",
         expectedStdout: "Cargo-7 :: [1, 2, 3]",
-        requiredTokens: ["println!", "{:?}"],
+        requiredTokens: ["{}", "{:?}"],
         offlineHintCheck: code => code.includes("{}") && code.includes("{:?}")
       }
     ]
@@ -65,25 +78,25 @@ window.RUST_LEVELS = [
   {
     id: 1,
     badge: "LVL 1",
-    title: "Бетон и Пластилин: let, mut и Типы",
-    subtitle: "Неизменяемость по умолчанию, Shadowing, кортежи и массивы",
-    story: "В других языках переменные меняют все кому не лень — а потом программа падает ночью в проде. В Rust по умолчанию всё заморожено как бетон!",
+    title: "Бетон и Пластилин: let, mut, Shadowing и Наборы",
+    subtitle: "Неизменяемость по умолчанию, перезапись имени, кортежи () и массивы []",
+    story: "В Java переменные меняются свободно, пока не напишешь final. В Rust наоборот: по умолчанию всё как бетон — чтобы случайно не сломать данные в чужом потоке!",
     theory: [
       {
-        heading: "1. let — бетон, let mut — пластилин",
-        text: "<mark class=\"hl-rust\">let hp = 100;</mark> изменить нельзя. Хочешь менять — напиши явно <mark class=\"hl-warn\">let mut hp = 100;</mark>. Это сразу видно читателю кода!"
+        heading: "1. let — бетон (как final), let mut — пластилин",
+        text: "<mark class=\"hl-rust\">let hp = 100;</mark> изменить нельзя. Нужна изменяемая переменная — явно допиши слово <mark class=\"hl-warn\">mut</mark>: <code>let mut hp = 100;</code>. Это сразу видно при чтении кода."
       },
       {
-        heading: "2. Shadowing (затенение имени)",
-        text: "Повторный <mark class=\"hl-tip\">let x = x + 1;</mark> создаёт новую переменную поверх старой и даже позволяет <b>сменить тип</b> (из строки в число) без <code>mut</code>!"
+        heading: "2. Shadowing (перекрытие let x = ...)",
+        text: "Зачем писать повторный <mark class=\"hl-tip\">let x = ...;</mark> вместо <code>mut</code>? Чтобы не придумывать имена вроде <code>fuel_str</code> и <code>fuel_num</code> — новая переменная с тем же именем может даже <b>сменить тип</b> (из строки в число) и остаться неизменяемой!"
       },
       {
-        heading: "3. Кортежи (Tuple) и Массивы",
-        text: "Кортеж <mark class=\"hl-rust\">let pt = (10, \"OK\");</mark> хранит разные типы и достаётся через <code>pt.0</code>, <code>pt.1</code>. Массив <code>[i32; 3]</code> — всегда одной длины и одного типа."
+        heading: "3. Кортеж (Tuple) и Массив [T; N]",
+        text: "Зачем круглые скобки в <mark class=\"hl-rust\">let info = (42, true);</mark>? Это <b>кортеж</b> — он склеивает значения <b>разных типов</b>, достаются они через точку: <code>info.0</code>, <code>info.1</code>. А квадратные <code>[10, 20, 30]</code> — это <b>массив</b> одного типа, индексы как обычно: <code>arr[0]</code>."
       }
     ],
     trace: {
-      title: "Бетон vs Пластилин + Shadowing",
+      title: "mut vs Shadowing (смена значения и типа)",
       lines: [
         "fn main() {",
         "    let mut fuel = 50;",
@@ -95,7 +108,7 @@ window.RUST_LEVELS = [
       steps: [
         { line: 1, state: "mut fuel: i32 = 50", out: "", note: "Разрешили изменение через mut." },
         { line: 2, state: "mut fuel: i32 = 80", out: "", note: "Прибавили 30 — всё законно!" },
-        { line: 3, state: "NEW fuel: &str = \"80% FULL\"", out: "", note: "Shadowing! Старая переменная ушла в тень, тип стал строкой." },
+        { line: 3, state: "NEW fuel: &str = \"80% FULL\"", out: "", note: "Shadowing: пересоздали fuel уже со строковым типом!" },
         { line: 4, state: "Печать fuel", out: "80% FULL", note: "Вывелась новая затенённая строка!" }
       ]
     },
@@ -104,8 +117,8 @@ window.RUST_LEVELS = [
         id: "l1_t1",
         xp: 60,
         title: "Миссия 1.1: Ремонт mut",
-        prompt: "Разреши менять <code>power</code> через <code>mut</code> и дотяни до <code>100</code>. Вывод: <code>Power: 100</code>",
-        hint: "<code>let mut power = 60;</code> и затем <code>power = 100;</code>",
+        prompt: "Разреши менять переменную <code>power</code> словом <code>mut</code>, чтобы код скомпилировался и вывел: <code>Power: 100</code>",
+        hint: "<code>let mut power = 60;</code>",
         starter: "fn main() {\n    let power = 60;\n    power = 100;\n    println!(\"Power: {}\", power);\n}",
         expectedStdout: "Power: 100",
         requiredTokens: ["let mut", "power"],
@@ -113,35 +126,46 @@ window.RUST_LEVELS = [
       },
       {
         id: "l1_t2",
-        xp: 70,
-        title: "Миссия 1.2: Кортеж телеметрии",
-        prompt: "Создай кортеж <code>let info = (42, true);</code> и выведи оба поля: <code>Core 42 active: true</code>",
-        hint: "Обращайся через <code>info.0</code> и <code>info.1</code>.",
-        starter: "fn main() {\n    let info = (42, true);\n    println!(\"Core {} active: {}\", 0, false);\n}",
-        expectedStdout: "Core 42 active: true",
-        requiredTokens: ["info.0", "info.1"],
-        offlineHintCheck: code => code.includes("info.0") && code.includes("info.1")
+        xp: 65,
+        title: "Миссия 1.2: Shadowing без mut",
+        prompt: "Изначально <code>fuel</code> — это строка <code>\"50\"</code>. Не добавляя <code>mut</code>, используй повторный <code>let fuel = 100;</code> (смени тип на число!) и выведи: <code>Fuel: 100</code>",
+        hint: "<code>let fuel = 100;</code> — без <code>mut</code>!",
+        starter: "fn main() {\n    let fuel = \"50\";\n    // Перекрой fuel числом 100 через let:\n    \n    println!(\"Fuel: {}\", fuel + 0);\n}",
+        expectedStdout: "Fuel: 100",
+        requiredTokens: ["let fuel"],
+        offlineHintCheck: code => /let\s+fuel\s*=\s*100/.test(code) && !/mut\s+fuel/.test(code)
+      },
+      {
+        id: "l1_t3",
+        xp: 75,
+        title: "Миссия 1.3: Кортеж () и Массив []",
+        prompt: "Достань поля кортежа <code>info.0</code>, <code>info.1</code> и второй элемент массива <code>bays[1]</code>, чтобы вывести: <code>Core 42 active: true | Bay: 20</code>",
+        hint: "<code>println!(\"Core {} active: {} | Bay: {}\", info.0, info.1, bays[1]);</code>",
+        starter: "fn main() {\n    let info = (42, true);\n    let bays = [10, 20, 30];\n    println!(\"Core {} active: {} | Bay: {}\", 0, false, 0);\n}",
+        expectedStdout: "Core 42 active: true | Bay: 20",
+        requiredTokens: ["info.0", "info.1", "bays[1]"],
+        offlineHintCheck: code => code.includes("info.0") && code.includes("info.1") && code.includes("bays[1]")
       }
     ]
   },
   {
     id: 2,
     badge: "LVL 2",
-    title: "Поток управления: if, loop и Функции",
-    subtitle: "Выражения без ';', break с возвратом значения и диапазоны",
-    story: "В Rust почти всё является <b>выражением</b> (Expression) — то есть возвращает результат! Даже бесконечный цикл <code>loop</code> может вернуть число прямо через <code>break 42;</code>.",
+    title: "Поток управления: if, loop, for и Функции",
+    subtitle: "Условия без (), возврат без ';', break со значением и диапазоны 1..=5",
+    story: "В Rust условия <code>if</code> и циклы <code>for</code> пишутся без круглых скобок <code>()</code>, зато умеют сами возвращать готовое значение прямо в переменную!",
     theory: [
       {
-        heading: "1. Магия отсутствия ';'",
-        text: "В <mark class=\"hl-rust\">fn sq(x: i32) -> i32 { x * x }</mark> последняя строка без точки с запятой — это <b>return</b>! Поставишь <mark class=\"hl-warn\">;</mark> — вернётся пустота <code>()</code> и компилятор остановит сборку."
+        heading: "1. Почему у последней строки нет ';'",
+        text: "В <mark class=\"hl-rust\">fn sq(x: i32) -> i32 { x * x }</mark> последняя строка без точки с запятой — это <b>возвращаемый результат</b> (как <code>return x * x;</code> в Java). Поставишь <mark class=\"hl-warn\">;</mark> — результат выбросится и вернётся «пустой тип» <code>()</code> (аналог <code>void</code>)."
       },
       {
-        heading: "2. if и loop возвращают значения",
-        text: "<mark class=\"hl-tip\">let state = if ok { \"UP\" } else { \"DOWN\" };</mark> — заменяет тернарный <code>? :</code>! А цикл <mark class=\"hl-rust\">loop { ... break val; }</mark> умеет отдавать найденный результат."
+        heading: "2. if и while — БЕЗ круглых скобок ()!",
+        text: "В отличие от Java (<code>if (ok)</code>), в Rust вокруг условия скобки <b>НЕ нужны</b>: <mark class=\"hl-tip\">if ok { \"UP\" } else { \"DOWN\" }</mark>. Более того, <code>if</code> заменяет тернарник <code>? :</code> — его можно присвоить в <code>let</code>! А цикл <mark class=\"hl-rust\">loop { ... break val; }</mark> возвращает найденное через <code>break</code>."
       },
       {
-        heading: "3. Цикл for и 1..=5",
-        text: "<code>1..5</code> — это 1,2,3,4. Добавь равно <mark class=\"hl-tip\">1..=5</mark>, чтобы включить и пятёрку!"
+        heading: "3. Цикл for и диапазон 1..=5",
+        text: "<code>for i in 1..5</code> пройдёт 1, 2, 3, 4 (тоже без <code>()</code>!). Добавь равно <mark class=\"hl-tip\">1..=5</mark>, чтобы включить и пятёрку."
       }
     ],
     trace: {
@@ -158,18 +182,18 @@ window.RUST_LEVELS = [
       ],
       steps: [
         { line: 1, state: "n = 0", out: "", note: "Счётчик обнулён." },
-        { line: 2, state: "loop круг 1", out: "", note: "Начало цикла, который вернёт значение в res." },
-        { line: 3, state: "n = 2 -> 4 -> 6", out: "", note: "Крутимся пока n не станет равно 6." },
-        { line: 4, state: "break 60!", out: "", note: "break выбрасывает 60 прямо в переменную res!" },
-        { line: 6, state: "res = 60", out: "res = 60", note: "Готово, никакой магии!" }
+        { line: 2, state: "loop круг 1", out: "", note: "Цикл-выражение вернёт результат в res." },
+        { line: 3, state: "n = 2 -> 4 -> 6", out: "", note: "Прибавляем по 2." },
+        { line: 4, state: "if n == 6 (без ()!)", out: "", note: "Когда n == 6, break выбрасывает 60 в переменную res!" },
+        { line: 6, state: "res = 60", out: "res = 60", note: "Вывели результат." }
       ]
     },
     tasks: [
       {
         id: "l2_t1",
-        xp: 80,
-        title: "Миссия 2.1: Функция без точки с запятой",
-        prompt: "Почини функцию <code>triple(x: i32) -> i32</code>, чтобы она возвращала <code>x * 3</code>. Вывод: <code>27</code>",
+        xp: 75,
+        title: "Миссия 2.1: Функция без ';'",
+        prompt: "Почини функцию <code>triple(x: i32) -> i32</code>: убери лишнюю точку с запятой, чтобы она возвращала число <code>x * 3</code> вместо пустоты <code>()</code>. Вывод: <code>27</code>",
         hint: "Напиши <code>x * 3</code> без <code>;</code> в конце!",
         starter: "fn triple(x: i32) -> i32 {\n    x * 3;\n}\n\nfn main() {\n    println!(\"{}\", triple(9));\n}",
         expectedStdout: "27",
@@ -178,14 +202,36 @@ window.RUST_LEVELS = [
       },
       {
         id: "l2_t2",
+        xp: 80,
+        title: "Миссия 2.2: if-выражение без скобок ()",
+        prompt: "Присвой в <code>label</code> значение через <code>if speed > 50 { \"FAST\" } else { \"SLOW\" }</code> (без круглых скобок вокруг условия и с <code>;</code> после блока!). Вывод: <code>FAST</code>",
+        hint: "<code>let label = if speed > 50 { \"FAST\" } else { \"SLOW\" };</code>",
+        starter: "fn main() {\n    let speed = 80;\n    let label = \"?\";\n    println!(\"{}\", label);\n}",
+        expectedStdout: "FAST",
+        requiredTokens: ["if speed", "else"],
+        offlineHintCheck: code => /if\s+speed\s*>\s*50/.test(code) && code.includes("\"FAST\"")
+      },
+      {
+        id: "l2_t3",
         xp: 90,
-        title: "Миссия 2.2: Сумма диапазона 1..=4",
-        prompt: "Посчитай сумму чисел от <code>1</code> до <code>4</code> включительно с помощью <code>for i in 1..=4</code>. Вывод: <code>Sum: 10</code>",
+        title: "Миссия 2.3: Сумма for i in 1..=4",
+        prompt: "Посчитай сумму чисел от <code>1</code> до <code>4</code> включительно (без круглых скобок после <code>for</code>!). Вывод: <code>Sum: 10</code>",
         hint: "<code>for i in 1..=4 { sum += i; }</code>",
-        starter: "fn main() {\n    let mut sum = 0;\n    // Напиши цикл for:\n    \n    println!(\"Sum: {}\", sum);\n}",
+        starter: "fn main() {\n    let mut sum = 0;\n    // Цикл for от 1 до 4 включительно:\n    \n    println!(\"Sum: {}\", sum);\n}",
         expectedStdout: "Sum: 10",
         requiredTokens: ["1..=4", "sum +="],
         offlineHintCheck: code => code.includes("1..=4") && /sum\s*\+=/.test(code)
+      },
+      {
+        id: "l2_t4",
+        xp: 95,
+        title: "Миссия 2.4: Возврат из loop через break",
+        prompt: "В бесконечном цикле <code>loop</code> прибавляй <code>n += 3</code>, а когда <code>n == 9</code> — верни <code>n * 10</code> через <code>break</code>. Вывод: <code>Res: 90</code>",
+        hint: "<code>if n == 9 { break n * 10; }</code>",
+        starter: "fn main() {\n    let mut n = 0;\n    let res = loop {\n        n += 3;\n        // Добавь условие выхода при n равном 9:\n        if n > 20 { break 0; }\n    };\n    println!(\"Res: {}\", res);\n}",
+        expectedStdout: "Res: 90",
+        requiredTokens: ["break n * 10"],
+        offlineHintCheck: code => /if\s+n\s*==\s*9\s*\{\s*break\s+n\s*\*\s*10/.test(code)
       }
     ]
   },
@@ -193,20 +239,20 @@ window.RUST_LEVELS = [
     id: 3,
     badge: "LVL 3",
     title: "Великий Охранник Ownership",
-    subtitle: "Владение, Move vs Copy, ссылки &T / &mut T и срезы",
-    story: "Самый важный уровень во всём Rust! Поняв Ownership, ты поймёшь, почему в Rust не нужен Garbage Collector и при этом не текут байты памяти.",
+    subtitle: "Move vs Copy, ссылки &T / &mut T (заимствование) и срезы &s[0..4]",
+    story: "В Java память убирает Garbage Collector с паузами. В Rust память освобождается мгновенно и сама — за счёт правила «у каждого объекта в куче только один владелец».",
     theory: [
       {
         heading: "1. Move — переезд владельца",
-        text: "Типы в куче (<code>String</code>, <code>Vec</code>) при передаче <mark class=\"hl-warn\">переезжают (Move)</mark>: старая переменная аннулируется. Числа (<code>i32</code>) копируются автоматически (<code>Copy</code>)."
+        text: "Тяжёлые типы в куче (<code>String</code>, <code>Vec</code>) при передаче <mark class=\"hl-warn\">переезжают (Move)</mark>: старая переменная закрывается, чтобы память не удалилась дважды. Простые числа (<code>i32</code>) копируются автоматически (<code>Copy</code>)."
       },
       {
-        heading: "2. Ссылки &T и &mut T (Borrowing)",
-        text: "Чтобы <b>одолжить</b> данные не отдавая, ставь <mark class=\"hl-tip\">&T</mark> (читателей может быть миллион!). Чтобы поменять чужую переменную — бери эксклюзивный ключ <mark class=\"hl-rust\">&mut T</mark> (только 1 на всё сразу!)."
+        heading: "2. Ссылки &T и &mut T (одолжить, не отдавая)",
+        text: "Чтобы дать почитать строку не теряя её — пишем <mark class=\"hl-tip\">&amp;T</mark> (читателей сколько угодно). Чтобы функция могла <b>изменить</b> чужую переменную — передаём изменяемую ссылку <mark class=\"hl-rust\">&amp;mut T</mark> (и разыменовываем через <code>*x</code>, если меняем число)."
       },
       {
-        heading: "3. Срезы (Slices) &str и &[i32]",
-        text: "Срез <mark class=\"hl-tip\">&s[0..4]</mark> — это бесплатное «окно» в часть строки или массива без копирования памяти."
+        heading: "3. Срезы (Slices) &word[0..4]",
+        text: "Срез <mark class=\"hl-tip\">&amp;s[0..4]</mark> — это лёгкое «окно» в кусок строки или массива без копирования лишних байтов."
       }
     ],
     trace: {
@@ -222,17 +268,17 @@ window.RUST_LEVELS = [
       ],
       steps: [
         { line: 2, state: "s владеет \"Rust\"", out: "", note: "Строка в куче (Heap), владелец — s." },
-        { line: 3, state: "read одолжила &s", out: "Rust", note: "После выхода из read строка вернулась к s!" },
-        { line: 4, state: "MOVE: s -> s2 (s мертва!)", out: "", note: "Без & произошло перемещение! К s больше обращаться нельзя." },
-        { line: 5, state: "s2 жива!", out: "Rust", note: "s2 напечатала строку и сама освободит память в конце }." }
+        { line: 3, state: "read одолжила &s", out: "Rust", note: "После read(&s) владение осталось у s!" },
+        { line: 4, state: "MOVE: s -> s2 (s мертва!)", out: "", note: "Без & строка переехала в s2. К s больше не обратиться." },
+        { line: 5, state: "s2 жива!", out: "Rust", note: "s2 вывела строку и сама очистит память в конце main." }
       ]
     },
     tasks: [
       {
         id: "l3_t1",
         xp: 110,
-        title: "Миссия 3.1: Спасти строку ссылкой &",
-        prompt: "Функция <code>show(msg: String)</code> «съедает» строку. Сделай так, чтобы она принимала <code>&String</code>, и выведи:<br><code>Msg: Hi</code><br><code>Hi</code>",
+        title: "Миссия 3.1: Одолжить по ссылке &String",
+        prompt: "Функция <code>show(msg: String)</code> забирает строку себе. Измени параметр на <code>&String</code> и передай <code>show(&text)</code>, чтобы вывелось:<br><code>Msg: Hi</code><br><code>Hi</code>",
         hint: "<code>fn show(msg: &String)</code> и вызов <code>show(&text);</code>",
         starter: "fn show(msg: String) {\n    println!(\"Msg: {}\", msg);\n}\n\nfn main() {\n    let text = String::from(\"Hi\");\n    show(text);\n    println!(\"{}\", text);\n}",
         expectedStdout: "Msg: Hi\nHi",
@@ -242,7 +288,18 @@ window.RUST_LEVELS = [
       {
         id: "l3_t2",
         xp: 120,
-        title: "Миссия 3.2: Срез первых 4 байт",
+        title: "Миссия 3.2: Изменить чужое через &mut",
+        prompt: "Функция <code>boost(hp: &mut i32)</code> увеличивает здоровье по ссылке. Допиши <code>*hp += 25;</code> и передай <code>&mut my_hp</code>. Вывод: <code>HP: 125</code>",
+        hint: "Внутри <code>boost</code>: <code>*hp += 25;</code>, вызов: <code>boost(&mut my_hp);</code>",
+        starter: "fn boost(hp: &mut i32) {\n    // Увеличь значение по ссылке (*hp):\n    \n}\n\nfn main() {\n    let mut my_hp = 100;\n    boost(&mut my_hp);\n    println!(\"HP: {}\", my_hp);\n}",
+        expectedStdout: "HP: 125",
+        requiredTokens: ["*hp", "&mut my_hp"],
+        offlineHintCheck: code => /\*\s*hp\s*\+=/.test(code)
+      },
+      {
+        id: "l3_t3",
+        xp: 120,
+        title: "Миссия 3.3: Срез первых 4 байт",
         prompt: "Возьми срез <code>&word[0..4]</code> от <code>\"RustRush\"</code> и выведи: <code>Rust</code>",
         hint: "<code>let part = &word[0..4];</code>",
         starter: "fn main() {\n    let word = String::from(\"RustRush\");\n    let part = \"?\";\n    println!(\"{}\", part);\n}",
@@ -257,19 +314,19 @@ window.RUST_LEVELS = [
     badge: "LVL 4",
     title: "Enums, Option, Result и Оператор ?",
     subtitle: "Почему в Rust нет NullPointerException и try/catch",
-    story: "В Java/JS главная боль — <code>null</code> и неожиданные исключения. В Rust ошибки и «пустота» — это обычные перечисления <code>enum</code>, которые проверяет сам компилятор!",
+    story: "В Java главная головная боль — неожиданный <code>null</code> и исключения. В Rust «пустота» и «ошибка» — это обычные значения <code>Option</code> и <code>Result</code>, которые компилятор заставляет обработать заранее!",
     theory: [
       {
-        heading: "1. Свой enum с данными внутри",
-        text: "<mark class=\"hl-rust\">enum Net { Ok(i32), Err(&'static str) }</mark> — варианты <code>enum</code> в Rust умеют носить внутри любые значения!"
+        heading: "1. Option<T> вместо null",
+        text: "Если значения может не быть — это <code>Option&lt;T&gt;</code>: либо <mark class=\"hl-tip\">Some(x)</mark>, либо <mark class=\"hl-warn\">None</mark>. Быстро достать с запасным значением можно через <code>.unwrap_or(0)</code> или разобрать через <code>match</code>."
       },
       {
-        heading: "2. Option&lt;T&gt; вместо null",
-        text: "Либо <mark class=\"hl-tip\">Some(x)</mark>, либо <mark class=\"hl-warn\">None</mark>. Распаковать безопасно помогает <code>match</code>, <code>if let Some(x) = v</code> или <code>.unwrap_or(0)</code>."
+        heading: "2. Result<T, E> — успех или ошибка",
+        text: "Если операция может упасть (файл, сеть) — она возвращает <mark class=\"hl-rust\">Ok(val)</mark> или <mark class=\"hl-warn\">Err(e)</mark>. Раскрываем в <code>match</code> по веткам (в каждом <code>println!</code> нужно не забыть передать переменную, если есть <code>{}</code>!)."
       },
       {
-        heading: "3. Result&lt;T, E&gt; и оператор ?",
-        text: "Для ошибок есть <code>Ok(val)</code> / <code>Err(e)</code>. Знак вопроса <mark class=\"hl-rust\">let v = step()?;</mark> сам достанет значение при успехе или сразу выйдет из функции с ошибкой!"
+        heading: "3. Оператор ? — выход при ошибке за 1 символ",
+        text: "Знак вопроса в <mark class=\"hl-rust\">let v = step()?;</mark> сам распакует <code>Ok(v)</code> или мгновенно вернёт <code>Err</code> из функции наверх."
       }
     ],
     trace: {
@@ -284,29 +341,40 @@ window.RUST_LEVELS = [
         "}"
       ],
       steps: [
-        { line: 4, state: "Вызов parse_lvl(true)", out: "", note: "Получаем Ok(42), оператор ? мгновенно достаёт 42!" },
-        { line: 5, state: "x = 42 -> Ok(50)", out: "Ok(50)", note: "Если бы было Err, функция сразу бы вернула ошибку." }
+        { line: 4, state: "Вызов parse_lvl(true)?", out: "", note: "Пришло Ok(42) — оператор ? сразу достал 42 в x!" },
+        { line: 5, state: "x = 42 -> Ok(50)", out: "Ok(50)", note: "Было бы Err — сразу вернулось бы Err(\"fail\")." }
       ]
     },
     tasks: [
       {
         id: "l4_t1",
+        xp: 115,
+        title: "Миссия 4.1: Option и unwrap_or вместо null",
+        prompt: "В <code>ammo</code> лежит <code>None</code> (патронов нет). Достань значение с запасом <code>10</code> через <code>ammo.unwrap_or(10)</code>. Вывод: <code>Ammo: 10</code>",
+        hint: "<code>let count = ammo.unwrap_or(10);</code>",
+        starter: "fn main() {\n    let ammo: Option<i32> = None;\n    let count = 0; // замени 0 на unwrap_or\n    println!(\"Ammo: {}\", count);\n}",
+        expectedStdout: "Ammo: 10",
+        requiredTokens: ["unwrap_or"],
+        offlineHintCheck: code => /ammo\.unwrap_or\s*\(\s*10\s*\)/.test(code)
+      },
+      {
+        id: "l4_t2",
         xp: 120,
-        title: "Миссия 4.1: Вскрытие Result через match",
-        prompt: "Обработай <code>res</code> в <code>match</code>: при <code>Ok(v)</code> выведи <code>OK: 200</code>, при <code>Err(e)</code> — <code>ERR: {}</code>.",
+        title: "Миссия 4.2: Вскрытие Result через match",
+        prompt: "Обработай ветку <code>Ok(v)</code> в <code>match res</code> так, чтобы подставилось число <code>v</code> и вывелось: <code>OK: 200</code>",
         hint: "<code>Ok(v) => println!(\"OK: {}\", v),</code>",
-        starter: "fn main() {\n    let res: Result<i32, &str> = Ok(200);\n    match res {\n        Ok(v) => println!(\"...\"),\n        Err(e) => println!(\"ERR: {}\", e),\n    }\n}",
+        starter: "fn main() {\n    let res: Result<i32, &str> = Ok(200);\n    match res {\n        Ok(v) => println!(\"OK: ...\", v),\n        Err(e) => println!(\"ERR: {}\", e),\n    }\n}",
         expectedStdout: "OK: 200",
         requiredTokens: ["Ok(v)", "OK: {}"],
         offlineHintCheck: code => /OK:\s*\{\}/.test(code)
       },
       {
-        id: "l4_t2",
+        id: "l4_t3",
         xp: 130,
-        title: "Миссия 4.2: Оператор ? в деле",
-        prompt: "Добавь <code>?</code> к вызову <code>get_code()</code> в функции <code>boot()</code>, чтобы напечаталось: <code>Ok(10)</code>",
+        title: "Миссия 4.3: Оператор ? в деле",
+        prompt: "Поставь <code>?</code> после <code>get_code()</code> в функции <code>boot()</code>, чтобы распаковать <code>Result</code> и напечатать: <code>Ok(10)</code>",
         hint: "<code>let c = get_code()?;</code>",
-        starter: "fn get_code() -> Result<i32, &'static str> { Ok(5) }\nfn boot() -> Result<i32, &'static str> {\n    let c = get_code(); // поставь ? в конце\n    Ok(c * 2)\n}\nfn main() { println!(\"{:?}\", boot()); }",
+        starter: "fn get_code() -> Result<i32, &'static str> { Ok(5) }\nfn boot() -> Result<i32, &'static str> {\n    let c = get_code(); // добавь ? перед ;\n    Ok(c * 2)\n}\nfn main() { println!(\"{:?}\", boot()); }",
         expectedStdout: "Ok(10)",
         requiredTokens: ["get_code()?"],
         offlineHintCheck: code => /get_code\s*\(\s*\)\s*\?/.test(code)
@@ -316,25 +384,21 @@ window.RUST_LEVELS = [
   {
     id: 5,
     badge: "LVL 5",
-    title: "Структуры, Traits и Дженерики",
+    title: "Структуры, #[derive(Debug)] и Traits",
     subtitle: "Чистое ООП без наследования: struct, impl и общие интерфейсы",
-    story: "В Rust нет классов и запутанных деревьев наследования. Вместо них: <code>struct</code> (данные) + <code>impl</code> (методы) + <code>trait</code> (контракты поведения, как интерфейсы).",
+    story: "В Rust нет классов и запутанных цепочек наследования как в Java. Вместо них: <code>struct</code> (данные) + <code>impl</code> (методы) + <code>trait</code> (контракт, как interface).",
     theory: [
       {
-        heading: "1. #[derive(Debug, Clone)]",
-        text: "Одна строка сверху <mark class=\"hl-tip\">#[derive(Debug)]</mark> автоматически генерирует код для печати всей структуры через <code>{:?}</code>!"
+        heading: "1. struct + #[derive(Debug)]",
+        text: "Чтобы напечатать свою структуру через <code>{:?}</code>, достаточно повесить сверху <mark class=\"hl-tip\">#[derive(Debug)]</mark> — компилятор сам сгенерирует код печати."
       },
       {
-        heading: "2. Трейты (Traits) — суперсила Rust",
-        text: "<mark class=\"hl-rust\">trait Pilot { fn fly(&self); }</mark> задаёт правило. Любой <code>struct</code> может реализовать этот трейт через <code>impl Pilot for Drone</code>."
-      },
-      {
-        heading: "3. Дженерики &lt;T&gt;",
-        text: "<code>fn first&lt;T&gt;(a: T, b: T) -> T</code> работает для любого типа и компилируется в быстрый специализированный код (Zero-Cost Abstraction!)."
+        heading: "2. impl и Трейты (как interface в Java)",
+        text: "<mark class=\"hl-rust\">trait Pilot { fn fly(&self); }</mark> задаёт правило. Любой <code>struct</code> реализует этот контракт блоком <code>impl Pilot for Drone</code>."
       }
     ],
     trace: {
-      title: "Как Trait связывает разные структуры",
+      title: "Как Trait связывает структуру и метод",
       lines: [
         "trait Ping { fn ping(&self) -> &'static str; }",
         "struct Rover;",
@@ -345,17 +409,28 @@ window.RUST_LEVELS = [
       ],
       steps: [
         { line: 0, state: "Контракт Ping", out: "", note: "Объявили умение ping()." },
-        { line: 2, state: "impl Ping for Rover", out: "", note: "Научили структуру Rover отвечать PONG." },
-        { line: 5, state: "Rover.ping()", out: "PONG", note: "Прямой статический вызов без накладных расходов!" }
+        { line: 2, state: "impl Ping for Rover", out: "", note: "Научили Rover отвечать PONG." },
+        { line: 5, state: "Rover.ping()", out: "PONG", note: "Прямой статический вызов без оверхеда!" }
       ]
     },
     tasks: [
       {
         id: "l5_t1",
+        xp: 125,
+        title: "Миссия 5.1: #[derive(Debug)] для структуры",
+        prompt: "Добавь <code>#[derive(Debug)]</code> над структурой <code>Drone</code>, чтобы заработал <code>{:?}</code>. Вывод: <code>Drone { id: 7 }</code>",
+        hint: "Первая строка: <code>#[derive(Debug)]</code>",
+        starter: "// Вставь атрибут #[derive(...)] строкой ниже:\nstruct Drone {\n    id: i32,\n}\n\nfn main() {\n    let d = Drone { id: 7 };\n    println!(\"{:?}\", d);\n}",
+        expectedStdout: "Drone { id: 7 }",
+        requiredTokens: ["#[derive(Debug)]"],
+        offlineHintCheck: code => /#\[derive\([^)]*Debug[^)]*\)\]/.test(code)
+      },
+      {
+        id: "l5_t2",
         xp: 140,
-        title: "Миссия 5.1: Собери трейт Alert",
+        title: "Миссия 5.2: Собери трейт Alert",
         prompt: "Реализуй трейт <code>Alert</code> для структуры <code>Sensor</code>, чтобы <code>s.beep()</code> вернул <code>\"BEEP!\"</code> и вывел: <code>BEEP!</code>",
-        hint: "Внутри <code>impl Alert for Sensor</code> верни <code>\"BEEP!\"</code>.",
+        hint: "Внутри <code>impl Alert for Sensor</code> напиши <code>\"BEEP!\"</code>.",
         starter: "trait Alert { fn beep(&self) -> &'static str; }\nstruct Sensor;\nimpl Alert for Sensor {\n    fn beep(&self) -> &'static str { \"...\" }\n}\nfn main() {\n    let s = Sensor;\n    println!(\"{}\", s.beep());\n}",
         expectedStdout: "BEEP!",
         requiredTokens: ["impl Alert for Sensor", "BEEP!"],
@@ -366,17 +441,17 @@ window.RUST_LEVELS = [
   {
     id: 6,
     badge: "LVL 6",
-    title: "Коллекции, Замыкания и Итераторы",
-    subtitle: "Vec, HashMap и скоростные конвейеры .iter().filter().map()",
-    story: "В Rust цепочки итераторов не тормозят! Компилятор разворачивает <code>.iter().filter().map()</code> в такой же быстрый машинный код, как ручной цикл на C.",
+    title: "Коллекции, Замыкания |x| и Итераторы",
+    subtitle: "Vec, HashMap и конвейеры .iter().filter().map()",
+    story: "В Rust цепочки итераторов не тормозят! Компилятор разворачивает <code>.iter().filter().map()</code> в такой же быстрый машинный код, как ручной цикл.",
     theory: [
       {
-        heading: "1. Vec&lt;T&gt; и HashMap&lt;K, V&gt;",
-        text: "<mark class=\"hl-rust\">let mut v = vec![1, 2, 3];</mark> — динамический список. Для словаря ключ-значение импортируют <mark class=\"hl-tip\">use std::collections::HashMap;</mark>."
+        heading: "1. Vec<T> и HashMap<K, V>",
+        text: "<mark class=\"hl-rust\">let mut v = vec![1, 2, 3];</mark> — динамический список (как <code>ArrayList</code>). <mark class=\"hl-tip\">HashMap</mark> — словарь ключ-значение."
       },
       {
-        heading: "2. Замыкания |x| и Итераторы",
-        text: "Анонимная функция в Rust пишется в вертикальных палочках: <mark class=\"hl-warn\">|x| x * 2</mark>. Вместе с <code>.filter()</code>, <code>.map()</code> и <code>.sum()</code> или <code>.collect()</code> код становится компактным и красивым."
+        heading: "2. Замыкания |x| вместо (x) ->",
+        text: "Анонимная функция в Rust пишется в палочках: <mark class=\"hl-warn\">|x| x * 2</mark>. Её сразу удобно передавать в <code>.filter(...)</code>, <code>.map(...)</code> и <code>.sum()</code>."
       }
     ],
     trace: {
@@ -393,29 +468,29 @@ window.RUST_LEVELS = [
       ],
       steps: [
         { line: 1, state: "nums = [1, 2, 3, 4]", out: "", note: "Исходный вектор." },
-        { line: 3, state: "filter: [2, 4]", out: "", note: "Оставили только чётные числа." },
+        { line: 3, state: "filter: [2, 4]", out: "", note: "Оставили чётные числа." },
         { line: 4, state: "map: [20, 40]", out: "", note: "Умножили каждое на 10." },
-        { line: 6, state: "Печать Vec", out: "[20, 40]", note: "collect() собрал итог в новый Vec!" }
+        { line: 6, state: "Печать Vec", out: "[20, 40]", note: "collect() собрал итог в Vec!" }
       ]
     },
     tasks: [
       {
         id: "l6_t1",
         xp: 150,
-        title: "Миссия 6.1: Сумма через .map().sum()",
-        prompt: "Умножь каждый элемент <code>v = vec![1, 2, 3]</code> на <code>2</code> через <code>.map(|x| x * 2)</code> и сложи через <code>.sum()</code>. Вывод: <code>12</code>",
-        hint: "<code>let s: i32 = v.iter().map(|x| x * 2).sum();</code>",
-        starter: "fn main() {\n    let v = vec![1, 2, 3];\n    let s: i32 = v.iter().map(|x| x).sum();\n    println!(\"{}\", s);\n}",
-        expectedStdout: "12",
-        requiredTokens: [".map(", ".sum()"],
-        offlineHintCheck: code => /x\s*\*\s*2/.test(code)
+        title: "Миссия 6.1: filter + map + sum",
+        prompt: "В <code>v = vec![1, 2, 3]</code> отфильтруй числа <code>**x > 1</code> (останутся 2 и 3), умножь каждое на <code>2</code> через <code>.map(|x| x * 2)</code> и сложи через <code>.sum()</code>. Вывод: <code>10</code>",
+        hint: "<code>.filter(|x| **x > 1).map(|x| x * 2).sum()</code>",
+        starter: "fn main() {\n    let v = vec![1, 2, 3];\n    let s: i32 = v.iter().filter(|x| **x > 0).map(|x| x).sum();\n    println!(\"{}\", s);\n}",
+        expectedStdout: "10",
+        requiredTokens: [".filter(", ".map(", ".sum()"],
+        offlineHintCheck: code => /\*\*x\s*>\s*1/.test(code) && /x\s*\*\s*2/.test(code)
       },
       {
         id: "l6_t2",
         xp: 160,
         title: "Миссия 6.2: Словарь HashMap",
-        prompt: "Вставь в <code>scores</code> ключ <code>\"Ferris\"</code> со значением <code>99</code> и выведи <code>99</code>.",
-        hint: "<code>scores.insert(\"Ferris\", 99);</code> и <code>scores[\"Ferris\"]</code>.",
+        prompt: "Вставь в <code>scores</code> ключ <code>\"Ferris\"</code> со значением <code>99</code> и выведи: <code>99</code>",
+        hint: "<code>scores.insert(\"Ferris\", 99);</code>",
         starter: "use std::collections::HashMap;\nfn main() {\n    let mut scores = HashMap::new();\n    // Вставь Ferris -> 99:\n    \n    println!(\"{}\", scores[\"Ferris\"]);\n}",
         expectedStdout: "99",
         requiredTokens: ["insert(", "99"],
@@ -426,21 +501,17 @@ window.RUST_LEVELS = [
   {
     id: 7,
     badge: "LVL 7",
-    title: "Умные указатели, 'a и Потоки",
-    subtitle: "Box, Arc<Mutex<T>>, времена жизни 'a и Fearless Concurrency",
-    story: "В C++ многопоточность — минное поле гонок данных. В Rust слоган: <b>«Бесстрашная многопоточность»</b> — гонку данных невозможно даже скомпилировать!",
+    title: "Умные указатели Box и Потоки",
+    subtitle: "Box<T> (куча), thread::spawn(move || ...) и join()",
+    story: "В C++ многопоточность — минное поле гонок данных. В Rust гонку данных невозможно даже скомпилировать: компилятор проверяет потоки ещё до запуска!",
     theory: [
       {
-        heading: "1. Box&lt;T&gt;, Rc&lt;T&gt; и Arc&lt;Mutex&lt;T&gt;&gt;",
-        text: "<mark class=\"hl-rust\">Box&lt;T&gt;</mark> кладёт объект в кучу. <mark class=\"hl-tip\">Arc&lt;Mutex&lt;T&gt;&gt;</mark> (Atomic Reference Counted + замок Mutex) — золотая связка, чтобы безопасно менять общие данные из разных потоков!"
+        heading: "1. Box<T> — положить значение в кучу (Heap)",
+        text: "<mark class=\"hl-rust\">let b = Box::new(42);</mark> кладёт данные в кучу, а на стеке держит лёгкий указатель. Это нужно для больших объектов, рекурсивных структур и трейтов."
       },
       {
-        heading: "2. Времена жизни (Lifetimes 'a)",
-        text: "<code>fn longest&lt;'a&gt;(x: &'a str, y: &'a str) -> &'a str</code> просто обещает компилятору: возвращённая ссылка проживёт не дольше самой короткой из входных — никаких висячих указателей!"
-      },
-      {
-        heading: "3. std::thread::spawn",
-        text: "Поток запускается за 1 строку с <code>move || { ... }</code> и дожидается завершения через <mark class=\"hl-warn\">.join().unwrap()</mark>."
+        heading: "2. Потоки: thread::spawn(move || ...)",
+        text: "Поток запускается за 1 строку с <code>move || { ... }</code> (<code>move</code> переносит переменные внутрь потока) и дожидается завершения через <mark class=\"hl-warn\">handle.join().unwrap();</mark>."
       }
     ],
     trace: {
@@ -456,23 +527,34 @@ window.RUST_LEVELS = [
         "}"
       ],
       steps: [
-        { line: 2, state: "msg создан в main", out: "", note: "Строка пока в главном потоке." },
-        { line: 3, state: "move || перенёс msg", out: "", note: "Новый поток забрал владение msg, гонки данных невозможны!" },
+        { line: 2, state: "msg создан в main", out: "", note: "Строка в главном потоке." },
+        { line: 3, state: "move || перенёс msg", out: "", note: "Поток забрал msg целиком — гонки данных невозможны!" },
         { line: 4, state: "Второй поток печатает", out: "Worker OK", note: "Отработка в фоне." },
-        { line: 6, state: "join() дождался конца", out: "", note: "Главный поток ждёт завершения фона." }
+        { line: 6, state: "join() дождался конца", out: "", note: "Главный поток дождался завершения дочернего." }
       ]
     },
     tasks: [
       {
         id: "l7_t1",
-        xp: 170,
-        title: "Миссия 7.1: Поток с join()",
-        prompt: "Допиши <code>handle.join().unwrap();</code>, чтобы программа дождалась поток и вывела: <code>Thread Done!</code>",
-        hint: "Замени комментарий на <code>handle.join().unwrap();</code>",
-        starter: "use std::thread;\nfn main() {\n    let handle = thread::spawn(|| {\n        println!(\"Thread Done!\");\n    });\n    // Дождись завершения потока:\n    \n}",
+        xp: 165,
+        title: "Миссия 7.1: Box::new в куче",
+        prompt: "Положи число <code>42</code> в <code>Box::new(42)</code> и выведи: <code>Box: 42</code>",
+        hint: "<code>let b = Box::new(42);</code>",
+        starter: "fn main() {\n    let b = Box::new(0);\n    println!(\"Box: {}\", b);\n}",
+        expectedStdout: "Box: 42",
+        requiredTokens: ["Box::new(42)"],
+        offlineHintCheck: code => /Box::new\s*\(\s*42\s*\)/.test(code)
+      },
+      {
+        id: "l7_t2",
+        xp: 175,
+        title: "Миссия 7.2: Поток с move || и join()",
+        prompt: "Передай <code>msg</code> внутрь потока с <code>move ||</code> и дождись конца через <code>handle.join().unwrap();</code>. Вывод: <code>Thread Done!</code>",
+        hint: "<code>thread::spawn(move || { ... })</code> и внизу <code>handle.join().unwrap();</code>",
+        starter: "use std::thread;\nfn main() {\n    let msg = String::from(\"Thread Done!\");\n    let handle = thread::spawn(|| {\n        println!(\"{}\", msg);\n    });\n    // Дождись потока:\n    \n}",
         expectedStdout: "Thread Done!",
-        requiredTokens: [".join()"],
-        offlineHintCheck: code => /handle\.join\s*\(\s*\)/.test(code)
+        requiredTokens: ["move", ".join()"],
+        offlineHintCheck: code => /move\s*\|\|/.test(code) && /handle\.join\s*\(\s*\)/.test(code)
       }
     ]
   },
@@ -485,7 +567,7 @@ window.RUST_LEVELS = [
     theory: [
       {
         heading: "Главное о библиотеках (Crates)",
-        text: "В отличие от Go/Python, в Rust лёгкая стандартная библиотека (<code>std</code>), зато в файле <mark class=\"hl-rust\">Cargo.toml</mark> за секунду подключаются топовые промышленные крейты."
+        text: "В отличие от Python, в Rust лёгкая стандартная библиотека (<code>std</code>), зато в файле <mark class=\"hl-rust\">Cargo.toml</mark> (или через вкладку <b>«🖥 ПК/Крейты»</b>) за секунду подключаются топовые промышленные крейты."
       }
     ],
     cards: [
@@ -541,7 +623,7 @@ window.RUST_LEVELS = [
     theory: [
       {
         heading: "1. Базовый Toolchain: rustup + cargo",
-        text: "На ПК ставится один установщик с <mark class=\"hl-rust\">rustup.rs</mark>. Главные команды: <code>cargo new app</code>, <code>cargo check</code> (мгновенная проверка типов), <mark class=\"hl-tip\">cargo clippy</mark> (советник по чистому коду) и <code>cargo fmt</code>."
+        text: "На ПК ставится один установщик с <mark class=\"hl-rust\">rustup.rs</mark> (или в 1 клик на вкладке <b>«🖥 ПК/Крейты»</b>). Главные команды: <code>cargo new app</code>, <code>cargo check</code> (мгновенная проверка типов), <mark class=\"hl-tip\">cargo clippy</mark> (советник по чистому коду) и <code>cargo fmt</code>."
       }
     ],
     cards: [
@@ -563,7 +645,7 @@ window.RUST_LEVELS = [
         title: "БОСС-МИССИЯ 9.1: Реактор Cargo Bay",
         prompt: "Финал курса! Собери функцию <code>launch</code>: пройди по вектору <code>checks = vec![true, true, true]</code> и если все <code>true</code>, верни <code>Ok(\"LAUNCHED!\")</code>. Вывод: <code>Ok(\"LAUNCHED!\")</code>",
         hint: "<code>if checks.iter().all(|&x| x) { Ok(\"LAUNCHED!\") } else { Err(\"ABORT\") }</code>",
-        starter: "fn launch(checks: Vec<bool>) -> Result<&'static str, &'static str> {\n    if checks.iter().all(|&x| x) {\n        // Верни Ok(\"LAUNCHED!\"):\n        Err(\"WAIT\")\n    } else {\n        Err(\"ABORT\")\n    }\n}\nfn main() {\n    println!(\"{:?}\", launch(vec![true, true, true]));\n}",
+        starter: "fn launch(checks: Vec<bool>) -> Result<&'static str, &'static str> {\n    if checks.iter().all(|&x| x) {\n        // Замени Err на успешный вариант со строкой \"LAUNCHED!\":\n        Err(\"WAIT\")\n    } else {\n        Err(\"ABORT\")\n    }\n}\nfn main() {\n    println!(\"{:?}\", launch(vec![true, true, true]));\n}",
         expectedStdout: "Ok(\"LAUNCHED!\")",
         requiredTokens: ["Ok(\"LAUNCHED!\")"],
         offlineHintCheck: code => /Ok\s*\(\s*"LAUNCHED!"\s*\)/.test(code)
@@ -575,7 +657,7 @@ window.RUST_LEVELS = [
 window.RUST_SANDBOX_PRESETS = [
   {
     name: "Привет, Rust!",
-    code: "fn main() {\n    let dev = \"Infinix Note 30 Pro\";\n    println!(\"Привет с {}! 🦀\", dev);\n}"
+    code: "fn main() {\n    let dev = \"PC / Android\";\n    println!(\"Привет с {}! 🦀\", dev);\n}"
   },
   {
     name: "Ownership &mut",

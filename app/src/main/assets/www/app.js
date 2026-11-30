@@ -4,7 +4,7 @@
   const PROBLEMS = window.RUSTCODE_PROBLEMS || [];
   const SPRINT_DAYS = window.SPRINT_14_DAYS || [];
 
-  const SYMBOLS = ["let ", "mut ", "fn ", "println!(\"{}\", );", "&", "&mut ", "-> ", "::", "{}", ";", "match ", "vec![]", ".iter()", ".unwrap_or()"];
+  const SYMBOLS = ["let ", "mut ", "fn ", "println!(\"\");", "{}", "{:?}", "&", "&mut ", "-> ", "::", ";", "match ", "vec![]", ".iter()", ".unwrap_or()"];
   const QUICK_QUESTIONS = [
     "Дай лёгкую наводку, не пиши готовый код!",
     "Объясни Ownership (&T и &mut T) на мемах",
@@ -477,6 +477,11 @@
             }
             lastCompilerErr = '';
             con.textContent = msg;
+          } else if (out === expected) {
+            const missing = (task.requiredTokens || []).filter(tok => !code.includes(tok));
+            con.className = 'console-box is-err';
+            con.textContent = `⚠ Вывод совпал (${out}), но по заданию нужно применить: ${missing.join(', ')}`;
+            lastCompilerErr = con.textContent;
           } else {
             con.className = 'console-box is-err';
             con.textContent = `⚠ Вывод не совпал.\nОжидалось:\n${expected}\n\nПолучено:\n${out || '(пусто)'}`;

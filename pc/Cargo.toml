@@ -1,6 +1,6 @@
 [package]
 name = "rustrush-pc"
-version = "3.4.2"
+version = "3.4.3"
 edition = "2021"
 description = "RustRush PC — low-RAM native Rust + WebView2 trainer, 120 LeetCode problems, crate & IDE manager"
 
