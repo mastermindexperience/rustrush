@@ -1,6 +1,6 @@
 [package]
 name = "rustrush-pc"
-version = "3.0.0"
+version = "3.1.0"
 edition = "2021"
 description = "RustRush PC — low-RAM native Rust + WebView2 trainer, 120 LeetCode problems, crate & IDE manager"
 
@@ -10,6 +10,7 @@ wry = "0.47"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 ureq = { version = "2.10", default-features = false, features = ["json", "native-tls"] }
+native-tls = "0.2"
 
 [profile.release]
 opt-level = "s"

@@ -60,6 +60,7 @@
           Нативный Rust-бэкенд (WebView2, минимум ОЗУ). Ставит сам Rust, компоненты, IDE и любые библиотеки/фреймворки с <code>crates.io</code> прямо в твой проект!
         </p>
         <div id="pc-env-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(155px, 1fr)); gap:8px;"></div>
+        <div id="pc-live-status" class="hint-card" hidden></div>
       </div>
 
       <div class="card">
@@ -128,7 +129,23 @@
     }
 
     const pcCon = document.getElementById('pc-console');
+    const pcLive = document.getElementById('pc-live-status');
     const dirInput = document.getElementById('pc-project-dir');
+    let logLines = [];
+
+    window.__pcStreamLog = function (line, replaceLast) {
+      if (!pcCon || !pcLive) return;
+      if (replaceLast && logLines.length > 0) {
+        logLines[logLines.length - 1] = line;
+      } else {
+        logLines.push(line);
+      }
+      if (logLines.length > 80) logLines = logLines.slice(-80);
+      pcLive.hidden = false;
+      pcLive.textContent = line;
+      pcCon.textContent = logLines.join('\n');
+      pcCon.scrollTop = pcCon.scrollHeight;
+    };
 
     async function refreshEnv() {
       const env = await rpc('scanPcEnv');
@@ -160,29 +177,48 @@
     panel.querySelectorAll('[data-pc-install]').forEach(btn => {
       btn.addEventListener('click', async () => {
         const kind = btn.dataset.pcInstall;
+        logLines = [`⏳ Запускаю задачу (${kind})…`];
+        pcLive.hidden = false;
+        pcLive.textContent = logLines[0];
         pcCon.className = 'console-box';
-        pcCon.textContent = `⏳ Выполняю установку (${kind})… Это может занять минуту.`;
+        pcCon.textContent = logLines[0];
         const res = await rpc('installTool', kind);
         pcCon.className = `console-box ${res.ok ? 'is-ok' : 'is-err'}`;
-        pcCon.textContent = res.log || (res.ok ? 'Готово!' : 'Ошибка установки');
+        if (!res.ok) {
+          logLines.push(res.log || 'Ошибка установки');
+          pcCon.textContent = logLines.join('\n');
+        }
+        pcLive.textContent = res.ok ? '✅ Установка завершена!' : `❌ ${res.log || 'Ошибка'}`;
+        pcCon.scrollTop = pcCon.scrollHeight;
         refreshEnv();
       });
     });
 
     document.getElementById('pc-btn-init-proj').addEventListener('click', async () => {
+      logLines = ['⏳ Создаю Cargo-проект…'];
+      pcLive.hidden = false;
+      pcLive.textContent = logLines[0];
       pcCon.className = 'console-box';
-      pcCon.textContent = '⏳ Создаю Cargo-проект…';
+      pcCon.textContent = logLines[0];
       const res = await rpc('ensureCargoProject', dirInput.value);
       pcCon.className = `console-box ${res.ok ? 'is-ok' : 'is-err'}`;
       pcCon.textContent = res.log || 'Готово';
+      pcLive.textContent = res.ok ? '✅ Проект готов' : `❌ ${res.log}`;
     });
 
     async function addCrate(spec) {
+      logLines = [`⬇ Запускаю: cargo add ${spec}…`];
+      pcLive.hidden = false;
+      pcLive.textContent = logLines[0];
       pcCon.className = 'console-box';
-      pcCon.textContent = `⬇ Скачиваю и подключаю: cargo add ${spec}…`;
+      pcCon.textContent = logLines[0];
       const res = await rpc('cargoAddCrate', dirInput.value, spec);
       pcCon.className = `console-box ${res.ok ? 'is-ok' : 'is-err'}`;
-      pcCon.textContent = res.log || 'Готово';
+      if (res.log) {
+        pcCon.textContent = res.log;
+      }
+      pcLive.textContent = res.ok ? `✅ Подключён крейт: ${spec}` : '❌ Ошибка cargo add (см. консоль ниже)';
+      pcCon.scrollTop = pcCon.scrollHeight;
     }
 
     document.getElementById('pc-btn-add-custom').addEventListener('click', () => {

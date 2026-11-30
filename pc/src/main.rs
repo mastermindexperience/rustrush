@@ -4,9 +4,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::env;
 use std::fs;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, OnceLock};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::WindowBuilder;
@@ -78,6 +79,25 @@ fn find_tool(bin: &str) -> Option<PathBuf> {
     None
 }
 
+fn http_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        let tls = native_tls::TlsConnector::new().expect("native-tls init");
+        ureq::AgentBuilder::new()
+            .tls_connector(Arc::new(tls))
+            .build()
+    })
+}
+
+fn emit_pc_log(proxy: &EventLoopProxy<AppEvent>, line: &str, replace_last: bool) {
+    let script = format!(
+        "window.__pcStreamLog && window.__pcStreamLog({}, {});",
+        json!(line),
+        replace_last
+    );
+    let _ = proxy.send_event(AppEvent::EvalJs(script));
+}
+
 fn run_cmd_capture(program: &str, args: &[&str], cwd: Option<&Path>) -> (bool, String) {
     let mut cmd = no_win(Command::new(program));
     cmd.env("PATH", enriched_path());
@@ -94,6 +114,62 @@ fn run_cmd_capture(program: &str, args: &[&str], cwd: Option<&Path>) -> (bool, S
         }
         Err(e) => (false, format!("Не удалось запустить `{program}`: {e}")),
     }
+}
+
+fn run_cmd_stream(program: &str, args: &[&str], cwd: Option<&Path>, proxy: &EventLoopProxy<AppEvent>) -> (bool, String) {
+    let mut cmd = no_win(Command::new(program));
+    cmd.env("PATH", enriched_path());
+    cmd.args(args);
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return (false, format!("Не удалось запустить `{program}`: {e}")),
+    };
+
+    let collected = Arc::new(Mutex::new(Vec::<String>::new()));
+
+    let out_pipe = child.stdout.take();
+    let err_pipe = child.stderr.take();
+
+    let c1 = Arc::clone(&collected);
+    let p1 = proxy.clone();
+    let t_out = std::thread::spawn(move || {
+        if let Some(pipe) = out_pipe {
+            let reader = BufReader::new(pipe);
+            for line in reader.lines().map_while(Result::ok) {
+                let clean = line.trim().to_string();
+                if !clean.is_empty() {
+                    emit_pc_log(&p1, &clean, false);
+                    c1.lock().unwrap().push(clean);
+                }
+            }
+        }
+    });
+
+    let c2 = Arc::clone(&collected);
+    let p2 = proxy.clone();
+    let t_err = std::thread::spawn(move || {
+        if let Some(pipe) = err_pipe {
+            let reader = BufReader::new(pipe);
+            for line in reader.lines().map_while(Result::ok) {
+                let clean = line.trim().to_string();
+                if !clean.is_empty() {
+                    emit_pc_log(&p2, &clean, false);
+                    c2.lock().unwrap().push(clean);
+                }
+            }
+        }
+    });
+
+    let ok = child.wait().map(|s| s.success()).unwrap_or(false);
+    let _ = t_out.join();
+    let _ = t_err.join();
+    let full = collected.lock().unwrap().join("\n");
+    (ok, full)
 }
 
 fn progress_file_path() -> PathBuf {
@@ -180,7 +256,8 @@ fn run_rust_code(code: &str) -> Value {
         "tests": false,
         "code": code
     });
-    match ureq::post("https://play.rust-lang.org/execute")
+    match http_agent()
+        .post("https://play.rust-lang.org/execute")
         .set("Content-Type", "application/json")
         .send_json(payload)
     {
@@ -221,7 +298,8 @@ fn ask_ai_mentor(api_key: &str, context: &str, question: &str) -> Value {
     let body = json!({
         "contents": [{ "parts": [{ "text": prompt }] }]
     });
-    match ureq::post(&url)
+    match http_agent()
+        .post(&url)
         .set("Content-Type", "application/json")
         .send_json(body)
     {
@@ -241,7 +319,8 @@ fn ask_ai_mentor(api_key: &str, context: &str, question: &str) -> Value {
 
 fn check_updates(repo: &str) -> Value {
     let url = format!("https://api.github.com/repos/{}/releases/latest", repo.trim());
-    match ureq::get(&url)
+    match http_agent()
+        .get(&url)
         .set("Accept", "application/vnd.github+json")
         .set("User-Agent", "RustRush-PC")
         .call()
@@ -298,47 +377,89 @@ fn scan_pc_env() -> Value {
     })
 }
 
-fn install_tool(kind: &str) -> Value {
+fn install_tool(kind: &str, proxy: &EventLoopProxy<AppEvent>) -> Value {
     match kind {
         "rust_gnu" => {
             let tmp_init = env::temp_dir().join("rustup-init-pc.exe");
-            let dl = ureq::get("https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-gnu/rustup-init.exe").call();
+            emit_pc_log(proxy, "⬇ Подключаюсь к static.rust-lang.org (TLS SChannel)…", false);
+            let dl = http_agent()
+                .get("https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-gnu/rustup-init.exe")
+                .call();
             match dl {
                 Ok(resp) => {
+                    let total_bytes: u64 = resp
+                        .header("Content-Length")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(0);
                     let mut reader = resp.into_reader();
-                    let mut buf = Vec::new();
-                    if std::io::Read::read_to_end(&mut reader, &mut buf).is_err() || fs::write(&tmp_init, &buf).is_err() {
-                        return json!({ "ok": false, "log": "Не удалось сохранить rustup-init.exe" });
+                    let mut file = match fs::File::create(&tmp_init) {
+                        Ok(f) => f,
+                        Err(e) => return json!({ "ok": false, "log": format!("Не удалось создать файл: {e}") }),
+                    };
+                    let mut buf = [0u8; 65536];
+                    let mut downloaded: u64 = 0;
+                    let mut last_report: u64 = 0;
+                    emit_pc_log(proxy, "⬇ Начинаю загрузку rustup-init.exe…", false);
+                    loop {
+                        match reader.read(&mut buf) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                if std::io::Write::write_all(&mut file, &buf[..n]).is_err() {
+                                    return json!({ "ok": false, "log": "Ошибка записи на диск" });
+                                }
+                                downloaded += n as u64;
+                                if downloaded - last_report >= 262_144 || (total_bytes > 0 && downloaded >= total_bytes) {
+                                    last_report = downloaded;
+                                    let mb = downloaded as f64 / (1024.0 * 1024.0);
+                                    if total_bytes > 0 {
+                                        let tot_mb = total_bytes as f64 / (1024.0 * 1024.0);
+                                        let pct = ((downloaded as f64 / total_bytes as f64) * 100.0).min(100.0) as u32;
+                                        emit_pc_log(proxy, &format!("⬇ Скачано {mb:.2} / {tot_mb:.2} МБ ({pct}%)"), true);
+                                    } else {
+                                        emit_pc_log(proxy, &format!("⬇ Скачано {mb:.2} МБ…"), true);
+                                    }
+                                }
+                            }
+                            Err(e) => return json!({ "ok": false, "log": format!("Ошибка чтения потока: {e}") }),
+                        }
                     }
-                    let (ok, log) = run_cmd_capture(
+                    drop(file);
+                    emit_pc_log(proxy, "⚙ Скачано! Запускаю установку stable-x86_64-pc-windows-gnu…", false);
+                    let (ok, log) = run_cmd_stream(
                         tmp_init.to_string_lossy().as_ref(),
                         &["-y", "--default-toolchain", "stable-x86_64-pc-windows-gnu"],
                         None,
+                        proxy,
                     );
-                    json!({ "ok": ok, "log": log })
+                    json!({ "ok": ok, "log": format!("Установка Rust GNU завершена (ok={ok}).\n{log}") })
                 }
                 Err(e) => json!({ "ok": false, "log": format!("Ошибка загрузки rustup-init: {e}") }),
             }
         }
         "rust_msvc" => {
-            let (ok, log) = run_cmd_capture(
+            emit_pc_log(proxy, "⬇ Запускаю winget install Rustlang.Rustup…", false);
+            let (ok, log) = run_cmd_stream(
                 "winget",
                 &["install", "-e", "--id", "Rustlang.Rustup", "--accept-package-agreements", "--accept-source-agreements"],
                 None,
+                proxy,
             );
             json!({ "ok": ok, "log": log })
         }
         "rust_components" => {
-            let (ok1, l1) = run_cmd_capture("rustup", &["component", "add", "clippy", "rustfmt", "rust-analyzer"], None);
-            let (ok2, l2) = run_cmd_capture("rustup", &["target", "add", "wasm32-unknown-unknown", "aarch64-linux-android"], None);
+            emit_pc_log(proxy, "🧩 Устанавливаю clippy, rustfmt, rust-analyzer + цели wasm32/android…", false);
+            let (ok1, l1) = run_cmd_stream("rustup", &["component", "add", "clippy", "rustfmt", "rust-analyzer"], None, proxy);
+            let (ok2, l2) = run_cmd_stream("rustup", &["target", "add", "wasm32-unknown-unknown", "aarch64-linux-android"], None, proxy);
             json!({ "ok": ok1 && ok2, "log": format!("{l1}\n{l2}") })
         }
         "git" => {
-            let (ok, log) = run_cmd_capture("winget", &["install", "-e", "--id", "Git.Git", "--accept-package-agreements", "--accept-source-agreements"], None);
+            emit_pc_log(proxy, "⬇ Запускаю winget install Git.Git…", false);
+            let (ok, log) = run_cmd_stream("winget", &["install", "-e", "--id", "Git.Git", "--accept-package-agreements", "--accept-source-agreements"], None, proxy);
             json!({ "ok": ok, "log": log })
         }
         "vscode" => {
-            let (ok, log) = run_cmd_capture("winget", &["install", "-e", "--id", "Microsoft.VisualStudioCode", "--accept-package-agreements", "--accept-source-agreements"], None);
+            emit_pc_log(proxy, "⬇ Запускаю winget install Microsoft.VisualStudioCode…", false);
+            let (ok, log) = run_cmd_stream("winget", &["install", "-e", "--id", "Microsoft.VisualStudioCode", "--accept-package-agreements", "--accept-source-agreements"], None, proxy);
             json!({ "ok": ok, "log": log })
         }
         "vscode_exts" => {
@@ -353,23 +474,27 @@ fn install_tool(kind: &str) -> Value {
             let mut logs = Vec::new();
             let mut all_ok = true;
             for ext in exts {
-                let (ok, l) = run_cmd_capture(&code_bin, &["--install-extension", ext, "--force"], None);
+                emit_pc_log(proxy, &format!("🔌 Ставлю плагин {ext}…"), false);
+                let (ok, l) = run_cmd_stream(&code_bin, &["--install-extension", ext, "--force"], None, proxy);
                 all_ok = all_ok && ok;
                 logs.push(format!("[{ext}] {l}"));
             }
             json!({ "ok": all_ok, "log": logs.join("\n") })
         }
         "zed" => {
-            let (ok, log) = run_cmd_capture("winget", &["install", "-e", "--id", "ZedIndustries.Zed", "--accept-package-agreements", "--accept-source-agreements"], None);
+            emit_pc_log(proxy, "⬇ Запускаю winget install ZedIndustries.Zed…", false);
+            let (ok, log) = run_cmd_stream("winget", &["install", "-e", "--id", "ZedIndustries.Zed", "--accept-package-agreements", "--accept-source-agreements"], None, proxy);
             json!({ "ok": ok, "log": log })
         }
         "rustrover" => {
-            let (ok, log) = run_cmd_capture("winget", &["install", "-e", "--id", "JetBrains.RustRover", "--accept-package-agreements", "--accept-source-agreements"], None);
+            emit_pc_log(proxy, "⬇ Запускаю winget install JetBrains.RustRover…", false);
+            let (ok, log) = run_cmd_stream("winget", &["install", "-e", "--id", "JetBrains.RustRover", "--accept-package-agreements", "--accept-source-agreements"], None, proxy);
             json!({ "ok": ok, "log": log })
         }
         "cargo_tools" => {
             let cargo_bin = find_tool("cargo").map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "cargo".into());
-            let (ok, log) = run_cmd_capture(&cargo_bin, &["install", "cargo-watch", "cargo-edit", "tauri-cli", "trunk"], None);
+            emit_pc_log(proxy, "🛠 Ставлю CLI (cargo-watch, cargo-edit, tauri-cli, trunk)…", false);
+            let (ok, log) = run_cmd_stream(&cargo_bin, &["install", "cargo-watch", "cargo-edit", "tauri-cli", "trunk"], None, proxy);
             json!({ "ok": ok, "log": log })
         }
         _ => json!({ "ok": false, "log": "Неизвестный инструмент" }),
@@ -396,7 +521,7 @@ fn ensure_cargo_project(dir: &str) -> Value {
     }
 }
 
-fn cargo_add_crate(dir: &str, crate_spec: &str) -> Value {
+fn cargo_add_crate(dir: &str, crate_spec: &str, proxy: &EventLoopProxy<AppEvent>) -> Value {
     let p = Path::new(dir.trim());
     let cargo_bin = match find_tool("cargo") {
         Some(c) => c.to_string_lossy().into_owned(),
@@ -404,7 +529,7 @@ fn cargo_add_crate(dir: &str, crate_spec: &str) -> Value {
     };
     if !p.join("Cargo.toml").exists() {
         let _ = fs::create_dir_all(p);
-        let (ok_init, log_init) = run_cmd_capture(&cargo_bin, &["init", "--edition", "2021"], Some(p));
+        let (ok_init, log_init) = run_cmd_stream(&cargo_bin, &["init", "--edition", "2021"], Some(p), proxy);
         if !ok_init {
             return json!({ "ok": false, "log": format!("Не удалось создать проект: {log_init}") });
         }
@@ -415,11 +540,13 @@ fn cargo_add_crate(dir: &str, crate_spec: &str) -> Value {
     }
     let mut args = vec!["add"];
     args.extend_from_slice(&parts);
-    let (ok_add, log_add) = run_cmd_capture(&cargo_bin, &args, Some(p));
+    emit_pc_log(proxy, &format!("⬇ cargo {}…", args.join(" ")), false);
+    let (ok_add, log_add) = run_cmd_stream(&cargo_bin, &args, Some(p), proxy);
     if !ok_add {
         return json!({ "ok": false, "log": log_add });
     }
-    let (ok_fetch, log_fetch) = run_cmd_capture(&cargo_bin, &["fetch"], Some(p));
+    emit_pc_log(proxy, "📦 Скачиваю зависимости (cargo fetch)…", false);
+    let (ok_fetch, log_fetch) = run_cmd_stream(&cargo_bin, &["fetch"], Some(p), proxy);
     json!({
         "ok": ok_add && ok_fetch,
         "log": format!("cargo {}\n{}\n{}", args.join(" "), log_add, log_fetch)
@@ -487,7 +614,7 @@ fn handle_ipc_request(req: IpcReq, proxy: EventLoopProxy<AppEvent>) {
             "scanPcEnv" => scan_pc_env(),
             "installTool" => {
                 let kind = req.args.first().and_then(|v| v.as_str()).unwrap_or("");
-                install_tool(kind)
+                install_tool(kind, &proxy)
             }
             "ensureCargoProject" => {
                 let dir = req.args.first().and_then(|v| v.as_str()).unwrap_or("");
@@ -496,7 +623,7 @@ fn handle_ipc_request(req: IpcReq, proxy: EventLoopProxy<AppEvent>) {
             "cargoAddCrate" => {
                 let dir = req.args.first().and_then(|v| v.as_str()).unwrap_or("");
                 let spec = req.args.get(1).and_then(|v| v.as_str()).unwrap_or("");
-                cargo_add_crate(dir, spec)
+                cargo_add_crate(dir, spec, &proxy)
             }
             "openFolder" => {
                 let dir = req.args.first().and_then(|v| v.as_str()).unwrap_or("");
@@ -570,4 +697,20 @@ fn main() -> wry::Result<()> {
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn https_tls_agent_connects_to_rust_lang() {
+        let resp = http_agent()
+            .head("https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-gnu/rustup-init.exe")
+            .call()
+            .expect("HTTPS request to static.rust-lang.org must succeed");
+        assert!((200..400).contains(&resp.status()));
+        let len: u64 = resp.header("Content-Length").and_then(|s| s.parse().ok()).unwrap_or(0);
+        assert!(len > 1_000_000, "Expected rustup-init.exe > 1MB, got {len}");
+    }
 }
