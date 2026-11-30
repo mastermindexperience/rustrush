@@ -1,6 +1,11 @@
 .gradle/
 build/
 app/build/
+pc/target/
 keystore.properties
 app/*.jks
 local.properties
+
+pc/dist/
+pc/*.zip
+

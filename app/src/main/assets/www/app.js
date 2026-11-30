@@ -12,7 +12,20 @@
     "Какие плагины поставить в VS Code для Rust?"
   ];
 
-  const hasBridge = () => typeof window.RustBridge !== 'undefined';
+  const hasAndroidBridge = () => typeof window.RustBridge !== 'undefined';
+  const hasPcBridge = () => typeof window.pcBridgeCall === 'function';
+  const hasBridge = () => hasAndroidBridge() || hasPcBridge();
+
+  async function callBridge(method, ...args) {
+    if (hasPcBridge()) {
+      const res = await window.pcBridgeCall(method, ...args);
+      return res;
+    }
+    if (hasAndroidBridge() && typeof window.RustBridge[method] === 'function') {
+      return window.RustBridge[method](...args);
+    }
+    return null;
+  }
 
   function todayStr() {
     const d = new Date();
@@ -66,7 +79,7 @@
   function saveProgress() {
     const raw = JSON.stringify(prog);
     try {
-      if (hasBridge()) window.RustBridge.saveProgress(raw);
+      if (hasBridge()) callBridge('saveProgress', raw);
       else localStorage.setItem('rustrush_prog', raw);
     } catch (_) {}
   }
@@ -111,8 +124,8 @@
     else el.classList.add('is-visible');
   }
 
-  const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
-  const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+  let tabs = [];
+  let panels = [];
 
   function stopTracerPlay() {
     if (tracerTimer) {
@@ -134,13 +147,22 @@
     if (tabId === 'tab-sprint') renderSprint();
   }
 
+  window.__registerDynamicTabs = function () {
+    tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+    panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+    tabs.forEach(t => {
+      if (t.dataset.boundTab) return;
+      t.dataset.boundTab = '1';
+      t.addEventListener('click', () => selectTab(t.id));
+    });
+  };
+  window.__registerDynamicTabs();
+
   window.selectRustTab = name => {
     if (name === 'arena') selectTab('tab-arena');
     else if (name === 'sprint') selectTab('tab-sprint');
     else if (name === 'mentor') selectTab('tab-mentor');
   };
-
-  tabs.forEach(t => t.addEventListener('click', () => selectTab(t.id)));
 
   document.getElementById('btn-top-sandbox').addEventListener('click', () => {
     selectTab('tab-mentor');
@@ -426,12 +448,15 @@
     const code = document.getElementById('task-editor').value;
     const con = document.getElementById('task-console');
     con.className = 'console-box';
-    con.textContent = '🦀 Отправляю в rustc (play.rust-lang.org)…';
+    con.textContent = '🦀 Компиляция rustc…';
 
-    setTimeout(() => {
+    setTimeout(async () => {
       let res = null;
-      if (hasBridge() && typeof window.RustBridge.runRustCode === 'function') {
-        try { res = JSON.parse(window.RustBridge.runRustCode(code)); } catch (_) {}
+      if (hasBridge()) {
+        try {
+          const raw = await callBridge('runRustCode', code);
+          if (raw) res = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        } catch (_) {}
       }
 
       if (res && res.ok) {
@@ -649,13 +674,14 @@
     con.className = 'console-box';
     con.textContent = `🦀 Запускаю тесты #${p.num} через rustc…`;
 
-    setTimeout(() => {
-      if (!hasBridge() || typeof window.RustBridge.runRustCode !== 'function') {
-        con.textContent = 'На телефоне отправит решение + assert_eq! тесты в официальный компилятор rustc.';
+    setTimeout(async () => {
+      if (!hasBridge()) {
+        con.textContent = 'Запуск доступен в Android / ПК версии.';
         return;
       }
       try {
-        const res = JSON.parse(window.RustBridge.runRustCode(fullCode));
+        const raw = await callBridge('runRustCode', fullCode);
+        const res = typeof raw === 'string' ? JSON.parse(raw) : raw;
         if (res.ok && res.success) {
           const out = normalizeOut(res.stdout);
           if (out.includes('ALL_TESTS_PASSED')) {
@@ -790,7 +816,12 @@
 
   document.getElementById('btn-test-notify').addEventListener('click', () => {
     const fb = document.getElementById('notify-feedback');
-    if (hasBridge() && typeof window.RustBridge.sendTestSprintNotification === 'function') {
+    if (hasPcBridge()) {
+      callBridge('sendTestSprintNotification');
+      fb.textContent = 'Отправил Windows-уведомление в трей 🦀';
+      return;
+    }
+    if (hasAndroidBridge() && typeof window.RustBridge.sendTestSprintNotification === 'function') {
       if (!window.RustBridge.hasNotificationPermission()) {
         window.RustBridge.requestNotificationPermission();
         fb.textContent = 'Сначала разреши уведомления и нажми «Тест» ещё раз!';
@@ -829,10 +860,11 @@
     const code = sandboxEd.value;
     sandboxCon.className = 'console-box';
     sandboxCon.textContent = '🦀 Компиляция rustc…';
-    setTimeout(() => {
+    setTimeout(async () => {
       if (!hasBridge()) return;
       try {
-        const res = JSON.parse(window.RustBridge.runRustCode(code));
+        const raw = await callBridge('runRustCode', code);
+        const res = typeof raw === 'string' ? JSON.parse(raw) : raw;
         if (res.ok && res.success) {
           sandboxCon.className = 'console-box is-ok';
           sandboxCon.textContent = res.stdout || '(без вывода)';
@@ -855,19 +887,25 @@
     line.hidden = false;
     selectTab('tab-map');
     line.textContent = 'Проверяю GitHub Releases (mastermindexperience/rustrush)…';
-    setTimeout(() => {
-      if (!hasBridge() || typeof window.RustBridge.checkUpdates !== 'function') {
+    setTimeout(async () => {
+      if (!hasBridge()) {
         line.textContent = 'Установлена версия v3.0.0';
         return;
       }
       try {
-        const res = JSON.parse(window.RustBridge.checkUpdates('mastermindexperience/rustrush'));
+        const raw = await callBridge('checkUpdates', 'mastermindexperience/rustrush');
+        const res = typeof raw === 'string' ? JSON.parse(raw) : raw;
         if (res.ok && res.hasUpdate && res.apkUrl) {
-          line.textContent = `Доступна новая v${res.latestVersion}! Скачиваю…`;
-          setTimeout(() => {
-            const inst = JSON.parse(window.RustBridge.installUpdate(res.apkUrl));
-            line.textContent = inst.message || 'Запуск установки…';
-          }, 50);
+          if (hasPcBridge()) {
+            line.textContent = `Доступна новая v${res.latestVersion}! Открываю релиз…`;
+            callBridge('openExternalUrl', res.releaseUrl || res.apkUrl);
+          } else {
+            line.textContent = `Доступна новая v${res.latestVersion}! Скачиваю…`;
+            setTimeout(() => {
+              const inst = JSON.parse(window.RustBridge.installUpdate(res.apkUrl));
+              line.textContent = inst.message || 'Запуск установки…';
+            }, 50);
+          }
         } else if (res.ok) {
           line.textContent = `Установлена актуальная RustRush v${res.currentVersion}`;
         } else {
@@ -915,9 +953,10 @@
     mentorInput.value = '';
 
     if (!hasBridge()) return;
-    setTimeout(() => {
+    setTimeout(async () => {
       try {
-        const res = JSON.parse(window.RustBridge.askAiMentor(prog.apiKey, extraContext, q));
+        const raw = await callBridge('askAiMentor', prog.apiKey, extraContext, q);
+        const res = typeof raw === 'string' ? JSON.parse(raw) : raw;
         prog.chat.push({ role: 'bot', text: res.ok ? res.text : (res.message || 'Ошибка ИИ') });
       } catch (_) {
         prog.chat.push({ role: 'bot', text: 'Не удалось связаться с ИИ.' });
@@ -945,7 +984,7 @@
   });
 
   document.getElementById('btn-open-gemini-web').addEventListener('click', () => {
-    if (hasBridge()) window.RustBridge.openGeminiAppOrWeb();
+    if (hasBridge()) callBridge('openGeminiAppOrWeb');
     else window.open('https://gemini.google.com', '_blank');
   });
 
@@ -955,12 +994,15 @@
     const ctx = isArena
       ? `Задача #${p.num}: ${p.title}\nКод:\n${document.getElementById('arena-editor').value}\nОшибка:\n${lastArenaErr}`
       : buildTaskContext();
-    if (hasBridge()) {
-      window.RustBridge.copyText(`Помоги разобраться с Rust (дай мягкую подсказку без готового ответа)!\n${ctx}`);
-      prog.chat.push({ role: 'bot', text: '📋 Скопировал задачу, код и ошибку — вставь в любой чат с ИИ!' });
-      saveProgress();
-      renderChat();
+    const promptTxt = `Помоги разобраться с Rust (дай мягкую подсказку без готового ответа)!\n${ctx}`;
+    if (hasAndroidBridge()) {
+      window.RustBridge.copyText(promptTxt);
+    } else if (navigator.clipboard) {
+      navigator.clipboard.writeText(promptTxt).catch(() => {});
     }
+    prog.chat.push({ role: 'bot', text: '📋 Скопировал задачу, код и ошибку — вставь в любой чат с ИИ!' });
+    saveProgress();
+    renderChat();
   });
 
   const quickBar = document.getElementById('mentor-quick-chips');
@@ -983,7 +1025,23 @@
   renderSprint();
   renderChat();
 
-  if (hasBridge() && typeof window.RustBridge.consumeInitialTab === 'function') {
+  if (window.__pcInitialProgressPromise) {
+    window.__pcInitialProgressPromise.then(raw => {
+      try {
+        const parsed = raw ? JSON.parse(raw) : null;
+        if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
+          prog = { ...prog, ...parsed };
+          renderMap();
+          renderLesson();
+          renderArenaList();
+          renderSprint();
+          renderChat();
+        }
+      } catch (_) {}
+    });
+  }
+
+  if (hasAndroidBridge() && typeof window.RustBridge.consumeInitialTab === 'function') {
     const initTab = window.RustBridge.consumeInitialTab();
     if (initTab) window.selectRustTab(initTab);
   }
