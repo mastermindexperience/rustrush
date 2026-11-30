@@ -64,6 +64,21 @@
       </div>
 
       <div class="card">
+        <div class="level-head">
+          <h2 class="level-title" style="margin:0;">💾 Диск D:\ и отдельные папки</h2>
+          <span class="badge" id="pc-storage-badge">C: (по умолчанию)</span>
+        </div>
+        <p class="muted" style="margin:6px 0 8px;">
+          Перенесёт уже скачанные <code>.rustup</code>, <code>.cargo</code> и проекты с диска C:, создаст отдельные папки (<code>rustup</code>, <code>cargo</code>, <code>projects</code>, <code>downloads</code>, <code>tools</code>) и настроит скачивание всех программ и крейтов туда!
+        </p>
+        <div class="btn-row">
+          <input type="text" id="pc-base-dir" class="text-input" style="flex:1;" value="D:\RustDev" placeholder="D:\RustDev">
+          <button type="button" class="btn-primary" id="pc-btn-migrate-d">💾 Перенести и качать туда</button>
+          <button type="button" class="btn-secondary" id="pc-btn-open-base">📁</button>
+        </div>
+      </div>
+
+      <div class="card">
         <h2 class="level-title" style="margin-top:0;">1. Язык Rust, Компоненты и IDE</h2>
         <div class="btn-row">
           <button type="button" class="btn-primary" data-pc-install="rust_gnu">🦀 Установить Rust (GNU — без 6GB VS)</button>
@@ -149,7 +164,17 @@
 
     async function refreshEnv() {
       const env = await rpc('scanPcEnv');
-      if (!dirInput.value && env.defaultProjectDir) {
+      const baseInput = document.getElementById('pc-base-dir');
+      const storageBadge = document.getElementById('pc-storage-badge');
+      if (env.customBaseDir) {
+        baseInput.value = env.customBaseDir;
+        storageBadge.textContent = `Активно: ${env.customBaseDir}`;
+        storageBadge.className = 'badge diff-Easy';
+      } else {
+        storageBadge.textContent = 'C: (по умолчанию)';
+        storageBadge.className = 'badge diff-Medium';
+      }
+      if ((!dirInput.value || dirInput.value.includes('RustProjects')) && env.defaultProjectDir) {
         dirInput.value = env.defaultProjectDir;
       }
       const grid = document.getElementById('pc-env-grid');
@@ -173,6 +198,27 @@
     }
 
     document.getElementById('pc-btn-rescan').addEventListener('click', refreshEnv);
+
+    document.getElementById('pc-btn-migrate-d').addEventListener('click', async () => {
+      const target = document.getElementById('pc-base-dir').value.trim() || 'D:\\RustDev';
+      logLines = [`💾 Настраиваю и переношу всё в ${target}…`];
+      pcLive.hidden = false;
+      pcLive.textContent = logLines[0];
+      pcCon.className = 'console-box';
+      pcCon.textContent = logLines[0];
+      const res = await rpc('migrateToBaseDir', target);
+      pcCon.className = `console-box ${res.ok ? 'is-ok' : 'is-err'}`;
+      pcCon.textContent = res.log || (res.ok ? 'Готово!' : 'Ошибка переноса');
+      pcLive.textContent = res.ok ? `✅ Теперь всё качается в ${res.baseDir}` : `❌ ${res.log}`;
+      if (res.defaultProjectDir) dirInput.value = res.defaultProjectDir;
+      pcCon.scrollTop = pcCon.scrollHeight;
+      refreshEnv();
+    });
+
+    document.getElementById('pc-btn-open-base').addEventListener('click', () => {
+      const target = document.getElementById('pc-base-dir').value.trim() || 'D:\\RustDev';
+      rpc('openFolder', target);
+    });
 
     panel.querySelectorAll('[data-pc-install]').forEach(btn => {
       btn.addEventListener('click', async () => {

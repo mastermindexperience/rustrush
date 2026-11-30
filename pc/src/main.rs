@@ -46,16 +46,74 @@ fn no_win(mut cmd: Command) -> Command {
     cmd
 }
 
+fn pc_config_path() -> PathBuf {
+    let base = env::var("APPDATA").unwrap_or_else(|_| env::temp_dir().to_string_lossy().into_owned());
+    let dir = Path::new(&base).join("RustRush");
+    let _ = fs::create_dir_all(&dir);
+    dir.join("pc_config.json")
+}
+
+fn get_custom_base_dir() -> Option<String> {
+    let raw = fs::read_to_string(pc_config_path()).ok()?;
+    let j: Value = serde_json::from_str(&raw).ok()?;
+    let b = j["baseDir"].as_str()?.trim().trim_end_matches('\\').to_string();
+    if b.is_empty() { None } else { Some(b) }
+}
+
+fn set_custom_base_dir(base: &str) -> Result<(), String> {
+    let clean = base.trim().trim_end_matches('\\');
+    let j = json!({ "baseDir": clean });
+    fs::write(pc_config_path(), j.to_string()).map_err(|e| e.to_string())
+}
+
+fn active_rustup_home() -> Option<String> {
+    get_custom_base_dir()
+        .map(|b| format!("{b}\\rustup"))
+        .or_else(|| env::var("RUSTUP_HOME").ok())
+}
+
+fn active_cargo_home() -> Option<String> {
+    get_custom_base_dir()
+        .map(|b| format!("{b}\\cargo"))
+        .or_else(|| env::var("CARGO_HOME").ok())
+}
+
+fn active_downloads_dir() -> PathBuf {
+    if let Some(b) = get_custom_base_dir() {
+        let d = PathBuf::from(format!("{b}\\downloads"));
+        let _ = fs::create_dir_all(&d);
+        return d;
+    }
+    env::temp_dir()
+}
+
+fn apply_storage_env(cmd: &mut Command) {
+    cmd.env("PATH", enriched_path());
+    if let Some(rh) = active_rustup_home() {
+        cmd.env("RUSTUP_HOME", rh);
+    }
+    if let Some(ch) = active_cargo_home() {
+        cmd.env("CARGO_HOME", ch);
+    }
+}
+
 fn enriched_path() -> String {
     let cur = env::var("PATH").unwrap_or_default();
     let user_profile = env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
-    let extra = [
+    let mut extra = Vec::<String>::new();
+    if let Some(b) = get_custom_base_dir() {
+        extra.push(format!("{b}\\cargo\\bin"));
+        extra.push(format!("{b}\\tools\\VSCode\\bin"));
+        extra.push(format!("{b}\\tools\\Git\\cmd"));
+        extra.push(format!("{b}\\tools\\Zed"));
+    }
+    extra.extend([
         format!("{user_profile}\\.cargo\\bin"),
         format!("{user_profile}\\AppData\\Local\\Programs\\Microsoft VS Code\\bin"),
         format!("{user_profile}\\AppData\\Local\\Microsoft\\WindowsApps"),
         "C:\\Program Files\\Git\\cmd".into(),
         "C:\\Program Files\\LLVM\\bin".into(),
-    ];
+    ]);
     let mut parts: Vec<String> = extra.into_iter().filter(|p| Path::new(p).exists()).collect();
     if !cur.is_empty() {
         parts.push(cur);
@@ -100,7 +158,7 @@ fn emit_pc_log(proxy: &EventLoopProxy<AppEvent>, line: &str, replace_last: bool)
 
 fn run_cmd_capture(program: &str, args: &[&str], cwd: Option<&Path>) -> (bool, String) {
     let mut cmd = no_win(Command::new(program));
-    cmd.env("PATH", enriched_path());
+    apply_storage_env(&mut cmd);
     cmd.args(args);
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
@@ -118,7 +176,7 @@ fn run_cmd_capture(program: &str, args: &[&str], cwd: Option<&Path>) -> (bool, S
 
 fn run_cmd_stream(program: &str, args: &[&str], cwd: Option<&Path>, proxy: &EventLoopProxy<AppEvent>) -> (bool, String) {
     let mut cmd = no_win(Command::new(program));
-    cmd.env("PATH", enriched_path());
+    apply_storage_env(&mut cmd);
     cmd.args(args);
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
@@ -180,6 +238,9 @@ fn progress_file_path() -> PathBuf {
 }
 
 fn default_projects_dir() -> String {
+    if let Some(b) = get_custom_base_dir() {
+        return format!("{b}\\projects\\my_rust_app");
+    }
     let up = env::var("USERPROFILE").unwrap_or_else(|_| "C:\\Users\\Public".into());
     format!("{up}\\RustProjects\\my_rust_app")
 }
@@ -195,8 +256,9 @@ fn run_rust_code(code: &str) -> Value {
         let exe_path = env::temp_dir().join(format!("rustrush_{pid}_{stamp}.exe"));
 
         if fs::write(&src_path, code).is_ok() {
-            let compile_out = no_win(Command::new(&rustc_path))
-                .env("PATH", enriched_path())
+            let mut rcmd = no_win(Command::new(&rustc_path));
+            apply_storage_env(&mut rcmd);
+            let compile_out = rcmd
                 .arg("--edition=2021")
                 .arg(&src_path)
                 .arg("-o")
@@ -367,6 +429,8 @@ fn scan_pc_env() -> Value {
     };
     json!({
         "defaultProjectDir": default_projects_dir(),
+        "customBaseDir": get_custom_base_dir().unwrap_or_default(),
+        "suggestedBaseDir": "D:\\RustDev",
         "rustc": tool_ver("rustc", "--version"),
         "cargo": tool_ver("cargo", "--version"),
         "rustup": tool_ver("rustup", "--version"),
@@ -377,10 +441,133 @@ fn scan_pc_env() -> Value {
     })
 }
 
+fn migrate_to_custom_base(target_raw: &str, proxy: &EventLoopProxy<AppEvent>) -> Value {
+    let mut base = target_raw.trim().replace('/', "\\");
+    if base.is_empty() {
+        base = "D:\\RustDev".into();
+    }
+    base = base.trim_end_matches('\\').to_string();
+    if base.len() == 2 && base.ends_with(':') {
+        base.push_str("\\RustDev");
+    }
+
+    let drive_prefix: String = base.chars().take(3).collect();
+    if drive_prefix.ends_with(":\\") && !Path::new(&drive_prefix).exists() {
+        return json!({
+            "ok": false,
+            "log": format!("Диск {drive_prefix} не найден на этом ПК! Проверь букву диска.")
+        });
+    }
+
+    let sub_rustup = format!("{base}\\rustup");
+    let sub_cargo = format!("{base}\\cargo");
+    let sub_projects = format!("{base}\\projects");
+    let sub_downloads = format!("{base}\\downloads");
+    let sub_tools = format!("{base}\\tools");
+
+    for d in [&sub_rustup, &sub_cargo, &sub_projects, &sub_downloads, &sub_tools] {
+        if let Err(e) = fs::create_dir_all(d) {
+            return json!({ "ok": false, "log": format!("Не удалось создать {d}: {e}") });
+        }
+    }
+    emit_pc_log(proxy, &format!("📁 Созданы папки в {base} (rustup, cargo, projects, downloads, tools)"), false);
+
+    let up = env::var("USERPROFILE").unwrap_or_default();
+    let mut moved_summary = Vec::<String>::new();
+    let pairs = [
+        (format!("{up}\\.rustup"), sub_rustup.clone(), "rustup"),
+        (format!("{up}\\.cargo"), sub_cargo.clone(), "cargo"),
+        (format!("{up}\\RustProjects"), sub_projects.clone(), "projects"),
+    ];
+
+    for (src, dst, label) in pairs {
+        if Path::new(&src).exists() && src.to_lowercase() != dst.to_lowercase() {
+            emit_pc_log(proxy, &format!("📦 Переношу {src} → {dst}…"), false);
+            let mut cmd = no_win(Command::new("robocopy"));
+            cmd.args([&src, &dst, "/E", "/MOVE", "/R:1", "/W:1", "/NP"]);
+            match cmd.status() {
+                Ok(st) if st.code().unwrap_or(16) < 8 => {
+                    let _ = fs::remove_dir_all(&src);
+                    moved_summary.push(format!("✔ {label}: перенесено с C: в {dst}"));
+                }
+                Ok(st) => {
+                    moved_summary.push(format!("⚠ {label}: robocopy код {:?}", st.code()));
+                }
+                Err(e) => {
+                    moved_summary.push(format!("⚠ {label}: ошибка {e}"));
+                }
+            }
+        } else {
+            moved_summary.push(format!("✔ {label}: готово к скачиванию в {dst}"));
+        }
+    }
+
+    if let Err(e) = set_custom_base_dir(&base) {
+        return json!({ "ok": false, "log": format!("Ошибка сохранения настроек: {e}") });
+    }
+
+    // Update Windows User Environment Variables so IDE & terminals use D:\RustDev too
+    emit_pc_log(proxy, "⚙ Обновляю переменные среды Windows (RUSTUP_HOME, CARGO_HOME, Path)…", false);
+    let ps_cmd = format!(
+        "[Environment]::SetEnvironmentVariable('RUSTUP_HOME', '{}', 'User'); \
+         [Environment]::SetEnvironmentVariable('CARGO_HOME', '{}', 'User'); \
+         $bin = '{}\\bin'; \
+         $cur = [Environment]::GetEnvironmentVariable('Path', 'User'); \
+         if ([string]::IsNullOrEmpty($cur)) {{ $next = $bin }} \
+         elseif (($cur -split ';') -notcontains $bin) {{ $next = \"$bin;$cur\" }} \
+         else {{ $next = $cur }}; \
+         [Environment]::SetEnvironmentVariable('Path', $next, 'User')",
+        sub_rustup.replace('\'', "''"),
+        sub_cargo.replace('\'', "''"),
+        sub_cargo.replace('\'', "''")
+    );
+    let (ps_ok, ps_log) = run_cmd_capture("powershell", &["-NoProfile", "-Command", &ps_cmd], None);
+    if !ps_ok && !ps_log.is_empty() {
+        moved_summary.push(format!("⚠ Переменные среды: {ps_log}"));
+    } else {
+        moved_summary.push("✔ Переменные среды RUSTUP_HOME / CARGO_HOME / Path настроены!".into());
+    }
+
+    let report = moved_summary.join("\n");
+    emit_pc_log(proxy, &report, false);
+    json!({
+        "ok": true,
+        "baseDir": base,
+        "defaultProjectDir": default_projects_dir(),
+        "log": format!("Всё настроено на {base}!\n{report}")
+    })
+}
+
+fn winget_install_with_dir(pkg_id: &str, folder_name: &str, proxy: &EventLoopProxy<AppEvent>) -> (bool, String) {
+    if let Some(base) = get_custom_base_dir() {
+        let loc = format!("{base}\\tools\\{folder_name}");
+        let _ = fs::create_dir_all(&loc);
+        emit_pc_log(proxy, &format!("⬇ winget install {pkg_id} → {loc}…"), false);
+        let (ok, log) = run_cmd_stream(
+            "winget",
+            &["install", "-e", "--id", pkg_id, "--location", &loc, "--accept-package-agreements", "--accept-source-agreements"],
+            None,
+            proxy,
+        );
+        if ok {
+            return (true, log);
+        }
+        emit_pc_log(proxy, "ℹ Этот установщик не поддерживает --location, пробую стандартный режим…", false);
+    } else {
+        emit_pc_log(proxy, &format!("⬇ winget install {pkg_id}…"), false);
+    }
+    run_cmd_stream(
+        "winget",
+        &["install", "-e", "--id", pkg_id, "--accept-package-agreements", "--accept-source-agreements"],
+        None,
+        proxy,
+    )
+}
+
 fn install_tool(kind: &str, proxy: &EventLoopProxy<AppEvent>) -> Value {
     match kind {
         "rust_gnu" => {
-            let tmp_init = env::temp_dir().join("rustup-init-pc.exe");
+            let tmp_init = active_downloads_dir().join("rustup-init-pc.exe");
             emit_pc_log(proxy, "⬇ Подключаюсь к static.rust-lang.org (TLS SChannel)…", false);
             let dl = http_agent()
                 .get("https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-gnu/rustup-init.exe")
@@ -437,13 +624,7 @@ fn install_tool(kind: &str, proxy: &EventLoopProxy<AppEvent>) -> Value {
             }
         }
         "rust_msvc" => {
-            emit_pc_log(proxy, "⬇ Запускаю winget install Rustlang.Rustup…", false);
-            let (ok, log) = run_cmd_stream(
-                "winget",
-                &["install", "-e", "--id", "Rustlang.Rustup", "--accept-package-agreements", "--accept-source-agreements"],
-                None,
-                proxy,
-            );
+            let (ok, log) = winget_install_with_dir("Rustlang.Rustup", "Rustup", proxy);
             json!({ "ok": ok, "log": log })
         }
         "rust_components" => {
@@ -453,13 +634,11 @@ fn install_tool(kind: &str, proxy: &EventLoopProxy<AppEvent>) -> Value {
             json!({ "ok": ok1 && ok2, "log": format!("{l1}\n{l2}") })
         }
         "git" => {
-            emit_pc_log(proxy, "⬇ Запускаю winget install Git.Git…", false);
-            let (ok, log) = run_cmd_stream("winget", &["install", "-e", "--id", "Git.Git", "--accept-package-agreements", "--accept-source-agreements"], None, proxy);
+            let (ok, log) = winget_install_with_dir("Git.Git", "Git", proxy);
             json!({ "ok": ok, "log": log })
         }
         "vscode" => {
-            emit_pc_log(proxy, "⬇ Запускаю winget install Microsoft.VisualStudioCode…", false);
-            let (ok, log) = run_cmd_stream("winget", &["install", "-e", "--id", "Microsoft.VisualStudioCode", "--accept-package-agreements", "--accept-source-agreements"], None, proxy);
+            let (ok, log) = winget_install_with_dir("Microsoft.VisualStudioCode", "VSCode", proxy);
             json!({ "ok": ok, "log": log })
         }
         "vscode_exts" => {
@@ -482,13 +661,11 @@ fn install_tool(kind: &str, proxy: &EventLoopProxy<AppEvent>) -> Value {
             json!({ "ok": all_ok, "log": logs.join("\n") })
         }
         "zed" => {
-            emit_pc_log(proxy, "⬇ Запускаю winget install ZedIndustries.Zed…", false);
-            let (ok, log) = run_cmd_stream("winget", &["install", "-e", "--id", "ZedIndustries.Zed", "--accept-package-agreements", "--accept-source-agreements"], None, proxy);
+            let (ok, log) = winget_install_with_dir("ZedIndustries.Zed", "Zed", proxy);
             json!({ "ok": ok, "log": log })
         }
         "rustrover" => {
-            emit_pc_log(proxy, "⬇ Запускаю winget install JetBrains.RustRover…", false);
-            let (ok, log) = run_cmd_stream("winget", &["install", "-e", "--id", "JetBrains.RustRover", "--accept-package-agreements", "--accept-source-agreements"], None, proxy);
+            let (ok, log) = winget_install_with_dir("JetBrains.RustRover", "RustRover", proxy);
             json!({ "ok": ok, "log": log })
         }
         "cargo_tools" => {
@@ -612,6 +789,10 @@ fn handle_ipc_request(req: IpcReq, proxy: EventLoopProxy<AppEvent>) {
                 json!(true)
             }
             "scanPcEnv" => scan_pc_env(),
+            "migrateToBaseDir" => {
+                let dir = req.args.first().and_then(|v| v.as_str()).unwrap_or("D:\\RustDev");
+                migrate_to_custom_base(dir, &proxy)
+            }
             "installTool" => {
                 let kind = req.args.first().and_then(|v| v.as_str()).unwrap_or("");
                 install_tool(kind, &proxy)
