@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>RustRush v2 — Полный курс Rust</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">R</div>
+        <div>
+          <h1>RustRush <small style="font-size:11px;color:#ff9c66;">v2.0</small></h1>
+          <span id="rank-label">Юнга Cargo</span>
+        </div>
+      </div>
+      <div class="topbar-stats">
+        <span class="xp-pill" id="xp-pill">0 XP</span>
+        <button type="button" class="chip-btn" id="btn-ota-check" title="Проверить обновление">↻ OTA</button>
+        <button type="button" class="chip-btn accent" id="btn-top-mentor">✦ ИИ</button>
+      </div>
+      <div class="scroll-progress-line" id="scroll-progress-line"></div>
+    </header>
+
+    <main class="content" id="main-scroll">
+      <!-- TAB 1: MAP -->
+      <section role="tabpanel" id="panel-map" aria-labelledby="tab-map" class="tab-panel">
+        <div class="card hero-card">
+          <div class="level-head">
+            <strong id="progress-title">Отсек Cargo Bay • Полный путь</strong>
+            <span class="badge" id="progress-ratio">0 / 0 миссий</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="progress-fill" style="width: 0%"></div>
+          </div>
+          <p class="muted" id="hero-tip">От основ до Tokio, Axum, Tauri, Bevy, Ownership и настройки VS Code / RustRover.</p>
+          <p class="muted" id="ota-status-line" style="margin-top:6px; color:#8ef5a7;" hidden></p>
+        </div>
+
+        <div class="quick-jumps" aria-label="Быстрые разделы">
+          <button type="button" class="jump-pill" id="jump-ownership">🛡 Ownership (LVL 3)</button>
+          <button type="button" class="jump-pill" id="jump-crates">🌐 Топ-библиотеки (LVL 8)</button>
+          <button type="button" class="jump-pill" id="jump-ide">💻 IDE и Плагины (LVL 9)</button>
+        </div>
+
+        <div id="levels-container"></div>
+      </section>
+
+      <!-- TAB 2: LESSON & TASK -->
+      <section role="tabpanel" id="panel-lesson" aria-labelledby="tab-lesson" class="tab-panel" hidden>
+        <div class="sub-switch">
+          <button type="button" class="sub-btn is-active" id="sub-btn-theory">📖 Теория + Анимация</button>
+          <button type="button" class="sub-btn" id="sub-btn-task">💻 Задача + rustc</button>
+        </div>
+
+        <div id="view-theory">
+          <div class="card">
+            <div class="level-head">
+              <span class="badge" id="lesson-badge">LVL 0</span>
+              <span class="muted" id="lesson-subtitle"></span>
+            </div>
+            <h2 class="level-title" id="lesson-title"></h2>
+            <div class="story-bubble" id="lesson-story"></div>
+            <div id="theory-blocks"></div>
+
+            <!-- Interactive Animated Tracer -->
+            <div class="tracer-box" id="tracer-box" hidden>
+              <div class="tracer-head">
+                <strong id="tracer-title" style="font-size:13.5px; color:#ff9c66;">▶ Как код работает внутри</strong>
+                <div style="display:flex; gap:6px;">
+                  <button type="button" class="chip-btn" id="btn-tracer-play">▶ Оживить</button>
+                  <button type="button" class="chip-btn" id="btn-tracer-step">Шаг →</button>
+                </div>
+              </div>
+              <div class="tracer-code" id="tracer-code"></div>
+              <div class="tracer-status">
+                <span class="state-pill" id="tracer-state">Готов к запуску</span>
+                <p class="muted" id="tracer-note" style="color:#d6dcf0;"></p>
+                <div class="tracer-out" id="tracer-out" hidden></div>
+              </div>
+            </div>
+
+            <!-- Ecosystem / IDE Visual Cards -->
+            <div id="theory-cards"></div>
+
+            <button type="button" class="btn-primary" id="btn-go-task" style="width:100%; margin-top:10px;">Перейти к миссии ▶</button>
+          </div>
+        </div>
+
+        <div id="view-task" hidden>
+          <div class="card">
+            <div class="level-head">
+              <strong id="task-title">Миссия</strong>
+              <span class="badge" id="task-xp">+50 XP</span>
+            </div>
+            <p id="task-prompt" style="margin: 8px 0 10px;"></p>
+
+            <details id="task-hint-details" style="margin-bottom: 10px;">
+              <summary style="cursor:pointer; color:#ff9c66; font-weight:600; font-size:13px;">💡 Подсказка от Ferris</summary>
+              <p class="muted" id="task-hint-text" style="margin-top:6px;"></p>
+            </details>
+
+            <label for="task-editor" class="muted" style="display:block; margin-bottom:6px;">Код на Rust:</label>
+            <textarea id="task-editor" class="code-editor" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+
+            <div class="symbol-bar" id="task-symbol-bar" aria-label="Быстрые символы Rust"></div>
+
+            <div class="btn-row">
+              <button type="button" class="btn-primary" id="btn-run-task">▶ Запустить (rustc)</button>
+              <button type="button" class="btn-secondary" id="btn-reset-task">↻</button>
+              <button type="button" class="btn-secondary" id="btn-ask-error">✦ ИИ</button>
+            </div>
+
+            <div class="console-box" id="task-console">Нажми «Запустить», чтобы скомпилировать код на Rust.</div>
+          </div>
+
+          <div class="btn-row" id="task-nav-row">
+            <button type="button" class="btn-secondary" id="btn-prev-task">← Пред.</button>
+            <button type="button" class="btn-secondary" id="btn-next-task" style="flex:1;">Следующая миссия →</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: SANDBOX -->
+      <section role="tabpanel" id="panel-sandbox" aria-labelledby="tab-sandbox" class="tab-panel" hidden>
+        <div class="card">
+          <div class="level-head">
+            <strong>Песочница Rust (rustc 2021)</strong>
+            <span class="badge">FREE PLAY</span>
+          </div>
+          <p class="muted" style="margin:4px 0 10px;">Пиши любой код на Rust и запускай прямо с телефона.</p>
+          <div class="symbol-bar" id="sandbox-presets"></div>
+          <textarea id="sandbox-editor" class="code-editor" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+          <div class="symbol-bar" id="sandbox-symbol-bar"></div>
+          <div class="btn-row">
+            <button type="button" class="btn-primary" id="btn-run-sandbox">▶ Запустить код</button>
+            <button type="button" class="btn-secondary" id="btn-sandbox-ai">✦ Разобрать с ИИ</button>
+          </div>
+          <div class="console-box" id="sandbox-console">Готов к компиляции!</div>
+        </div>
+      </section>
+
+      <!-- TAB 4: AI MENTOR -->
+      <section role="tabpanel" id="panel-mentor" aria-labelledby="tab-mentor" class="tab-panel" hidden>
+        <div class="card">
+          <div class="level-head">
+            <strong>✦ Связь с ИИ-Наставником</strong>
+            <span class="badge">24/7</span>
+          </div>
+          <p class="muted" style="margin:6px 0 10px;">
+            Когда ПК не рядом: наставник по Rust работает прямо в телефоне через Gemini API (ключ бесплатный, хранится локально) или через приложение/сайт Gemini.
+          </p>
+          <label for="mentor-key" class="muted" style="display:block; margin-bottom:4px;">Google AI Studio API-ключ (опционально):</label>
+          <input type="password" id="mentor-key" class="text-input" placeholder="AIza...">
+          <div class="btn-row" style="margin-top:8px;">
+            <button type="button" class="btn-secondary" id="btn-open-gemini-web" style="flex:1;">Открыть Gemini (без ключа)</button>
+            <button type="button" class="btn-secondary" id="btn-copy-prompt">Скопировать код+вопрос</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="symbol-bar" id="mentor-quick-chips"></div>
+          <div class="chat-log" id="mentor-chat-log"></div>
+          <div class="btn-row" style="align-items: stretch;">
+            <input type="text" id="mentor-input" class="text-input" style="flex:1;" placeholder="Спроси про Rust, крейты, VS Code или ошибку…">
+            <button type="button" class="btn-primary" id="btn-mentor-send" style="flex:0 0 auto;">→</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="Разделы RustRush">
+      <div role="tablist" style="display:contents;">
+        <button type="button" class="nav-tab" role="tab" id="tab-map" aria-selected="true" data-tab="panel-map">
+          <span>🗺</span><span>Карта</span>
+        </button>
+        <button type="button" class="nav-tab" role="tab" id="tab-lesson" aria-selected="false" data-tab="panel-lesson">
+          <span>🦀</span><span>Урок</span>
+        </button>
+        <button type="button" class="nav-tab" role="tab" id="tab-sandbox" aria-selected="false" data-tab="panel-sandbox">
+          <span>⚡</span><span>Код</span>
+        </button>
+        <button type="button" class="nav-tab" role="tab" id="tab-mentor" aria-selected="false" data-tab="panel-mentor">
+          <span>✦</span><span>ИИ-Связь</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <script src="lessons.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
