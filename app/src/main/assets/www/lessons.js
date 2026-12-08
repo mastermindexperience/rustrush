@@ -4,19 +4,92 @@ window.RUST_LEVELS = [
     badge: "LVL 0",
     title: "Пробуждение на Cargo Bay",
     subtitle: "fn main(), зачем (), {}, {:?}, кавычки \"\" и точка с запятой ';'",
-    story: "Краб Ferris-01 очнулся на обесточенной станции Cargo Bay. Начни с самых базовых кирпичиков Rust — без лишней магии и путаницы!",
+    story: "Краб Ferris-01 очнулся на обесточенной станции Cargo Bay. Начни с самых базовых кирпичиков Rust — простыми словами, как в хорошем видеоразборе!",
+    video: {
+      title: "🎬 Как устроена программа и вывод println!",
+      duration: "01:10",
+      scenes: [
+        {
+          badge: "1. Аналогия",
+          title: "Точка входа main() — дверь в программу",
+          narration: "Представь, что программа — это дом. Компьютер всегда заходит через главную дверь с табличкой fn main(). Пустые скобки () означают, что в руках у него пока нет входных данных, а всё внутри фигурных скобок { } — это комнаты с командами.",
+          memory: [
+            { label: "Вход", value: "fn main()", kind: "stack", note: "Стартовая дверь" },
+            { label: "Тело", value: "{ ... }", kind: "ok", note: "Команды внутри" },
+            { label: "Конец строки", value: ";", kind: "ref", note: "Стоп-сигнал команды" }
+          ],
+          codeLines: [
+            "fn main() {",
+            "    println!(\"Питание включено!\");",
+            "}"
+          ],
+          activeLine: 0,
+          terminal: ""
+        },
+        {
+          badge: "2. Лёгкий пример",
+          title: "Обычный текст vs окошко {}",
+          narration: "Если ты просто печатаешь готовый текст — пиши его в кавычках без фигурных скобок. А если хочешь вставить переменную внутрь текста — ставь пустое окошко {}, и Rust сам подставит туда значение!",
+          memory: [
+            { label: "ship", value: "\"Cargo-7\"", kind: "stack", note: "Текст в переменной" },
+            { label: "Окошко {}", value: "→ Cargo-7", kind: "ok", note: "Подстановка в строку" }
+          ],
+          codeLines: [
+            "fn main() {",
+            "    let ship = \"Cargo-7\";",
+            "    println!(\"Корабль: {}\", ship);",
+            "}"
+          ],
+          activeLine: 2,
+          terminal: "Корабль: Cargo-7"
+        },
+        {
+          badge: "3. Схема вывода",
+          title: "Когда нужно {:?} вместо {}",
+          narration: "Обычное окошко {} умеет показывать одну вещь: число или слово. А если у тебя целый ящик-массив [1, 2, 3], пиши {:?} — это режим отладки, который распечатает всю полку целиком!",
+          memory: [
+            { label: "mods[0]", value: "1", kind: "stack", note: "Ячейка 0" },
+            { label: "mods[1]", value: "2", kind: "stack", note: "Ячейка 1" },
+            { label: "mods[2]", value: "3", kind: "stack", note: "Ячейка 2" }
+          ],
+          codeLines: [
+            "let mods = [1, 2, 3];",
+            "println!(\"{:?}\", mods);"
+          ],
+          activeLine: 1,
+          terminal: "[1, 2, 3]"
+        },
+        {
+          badge: "4. Частая ошибка",
+          title: "Лишние {} или забытая точка с запятой ;",
+          narration: "Новички часто пишут {} в обычном тексте без переменной или забывают точку с запятой в конце команды. Запомни: нет переменной после запятой — значит {} писать не нужно!",
+          memory: [],
+          codeLines: [
+            "println!(\"Привет!\"); // верно",
+            "println!(\"Привет: {}\", name); // с переменной"
+          ],
+          activeLine: 0,
+          terminal: "Привет!",
+          mistakeBox: {
+            bad: "println!(\"Привет! {}\");  // ❌ Ошибка: нет переменной для {}",
+            good: "println!(\"Привет!\");      // ✅ Просто текст — без {}",
+            why: "Каждой паре {} внутри кавычек обязательно нужна своя переменная через запятую."
+          }
+        }
+      ]
+    },
     theory: [
       {
-        heading: "1. Точка входа fn main() { ... }",
-        text: "Любая программа начинается с <mark class=\"hl-rust\">fn main() { ... }</mark>. Круглые скобки <code>()</code> после имени функции обязательны (тут были бы параметры, сейчас их нет — как <code>main(...)</code> в Java), а внутри фигурных <code>{ ... }</code> пишется код. Каждая обычная команда заканчивается точкой с запятой <code>;</code>."
+        heading: "1. Простыми словами: fn main() { ... }",
+        text: "<b>💡 Аналогия:</b> <code>fn main()</code> — это главная кнопка «Пуск» в программе. Круглые скобки <code>()</code> после имени обязательны (там были бы входные параметры), а фигурные <code>{ ... }</code> — границы блока команд.<br><b>🧩 Лёгкий пример:</b> <code>fn main() { println!(\"Старт!\"); }</code> — выполнится всё, что внутри, а точка с запятой <code>;</code> завершает каждую команду."
       },
       {
-        heading: "2. Вывод простого текста: println!(\"...\");",
-        text: "Чтобы напечатать готовую строку, пишем <mark class=\"hl-tip\">println!(\"Привет!\");</mark>. Знак <code>!</code> означает макрос, <code>(...)</code> передаёт ему текст, а <code>\"...\"</code> — сама строка. <b>Важно:</b> если ты просто печатаешь текст без переменных, никаких <code>{}</code> внутри кавычек писать <b>не нужно</b>!"
+        heading: "2. Простой текст vs Подстановка {} и {:?}",
+        text: "<b>💡 Правило в 1 строку:</b><br>• Печатаешь готовый текст без переменных → <mark class=\"hl-tip\">println!(\"Привет!\");</mark> (без <code>{}</code>!).<br>• Нужно вставить переменную → ставь «окошко» <mark class=\"hl-warn\">{}</mark>: <code>println!(\"Корабль: {}\", ship);</code>.<br>• Нужно распечатать целый массив или структуру → ставь <mark class=\"hl-rust\">{:?}</mark>: <code>println!(\"{:?}\", [1, 2, 3]);</code>."
       },
       {
-        heading: "3. Когда нужны {} и {:?}",
-        text: "<mark class=\"hl-warn\">{}</mark> внутри строки — это «окошко», куда подставляется переменная: <code>println!(\"Корабль: {}\", ship);</code>. А <mark class=\"hl-tip\">{:?}</mark> (режим отладки Debug) нужен для структур и массивов вроде <code>[1, 2, 3]</code>, потому что обычные <code>{}</code> не умеют печатать целый массив."
+        heading: "3. ⚠ Частая ошибка новичка",
+        text: "Не пиши <code>{}</code> просто для красоты, если после запятой нет переменной — компилятор сразу поругается. И не забывай кавычки <code>\"...\"</code> вокруг текста и <code>;</code> в конце!"
       }
     ],
     trace: {
@@ -78,21 +151,92 @@ window.RUST_LEVELS = [
   {
     id: 1,
     badge: "LVL 1",
-    title: "Бетон и Пластилин: let, mut, Shadowing и Наборы",
-    subtitle: "Неизменяемость по умолчанию, перезапись имени, кортежи () и массивы []",
-    story: "В Java переменные меняются свободно, пока не напишешь final. В Rust наоборот: по умолчанию всё как бетон — чтобы случайно не сломать данные в чужом потоке!",
+    title: "Бетон и Пластилин: let, mut, Shadowing и Массивы",
+    subtitle: "Коробки в памяти: неизменяемость, перезапись let, кортежи () и массивы [0..]",
+    story: "В Java переменные меняются свободно. В Rust по умолчанию каждая коробка в памяти запаяна как бетон — чтобы никто случайно не перезаписал твои данные!",
+    video: {
+      title: "🎬 Переменные в памяти, mut и полки-массивы [0, 1, 2]",
+      duration: "01:25",
+      scenes: [
+        {
+          badge: "1. Аналогия памяти",
+          title: "let — запаянная коробка, let mut — с крышкой",
+          narration: "Представь оперативную память как стеллаж с коробками. Обычная let x = 50 — это заклеенная коробка: положить туда новое число уже нельзя. Дописал mut — поставил удобную крышку, теперь значение можно менять сколько угодно!",
+          memory: [
+            { label: "let hp", value: "100 🔒", kind: "stack", note: "Нельзя менять" },
+            { label: "let mut fuel", value: "50 → 80 ✏", kind: "ok", note: "mut разрешает правку" }
+          ],
+          codeLines: [
+            "let mut fuel = 50;",
+            "fuel = 80; // разрешено словом mut"
+          ],
+          activeLine: 1,
+          terminal: ""
+        },
+        {
+          badge: "2. Shadowing",
+          title: "Перекрытие let: новая коробка с тем же именем",
+          narration: "А что если написать let fuel = \"80%\" заново? Это Shadowing! Старая коробка с числом убирается, а вместо неё ставится новая с текстом. Очень удобно: не надо выдумывать имена fuel_int и fuel_str!",
+          memory: [
+            { label: "старый fuel", value: "50 (i32)", kind: "dead", note: "Скрыт (затенён)" },
+            { label: "новый fuel", value: "\"80%\" (&str)", kind: "ok", note: "Другой тип, то же имя!" }
+          ],
+          codeLines: [
+            "let fuel = \"50\";",
+            "let fuel = 100; // теперь это число!"
+          ],
+          activeLine: 1,
+          terminal: ""
+        },
+        {
+          badge: "3. Массив и Кортеж",
+          title: "Полка с индексами [0, 1, 2] — счёт с нуля!",
+          narration: "Массив [10, 20, 30] — это полка с ячейками одного типа. В программировании счёт всегда идёт с НУЛЯ: первый элемент — bays[0], второй — bays[1]. А кортеж (42, true) склеивает разные типы, их берут через точку: info.0 и info.1.",
+          memory: [
+            { label: "bays[0]", value: "10", kind: "stack", note: "1-я ячейка" },
+            { label: "bays[1]", value: "20", kind: "ok", note: "2-я ячейка" },
+            { label: "bays[2]", value: "30", kind: "stack", note: "3-я ячейка" },
+            { label: "info.0 / .1", value: "42 / true", kind: "ref", note: "Кортеж ()" }
+          ],
+          codeLines: [
+            "let info = (42, true);",
+            "let bays = [10, 20, 30];",
+            "println!(\"{} | {}\", info.0, bays[1]);"
+          ],
+          activeLine: 2,
+          terminal: "42 | 20"
+        },
+        {
+          badge: "4. Частая ошибка",
+          title: "Забыл mut или перепутал индекс [1] с первым",
+          narration: "Если хочешь второй элемент массива — это индекс 1, а не 2! И не забудь mut, если меняешь переменную без нового let.",
+          memory: [],
+          codeLines: [
+            "let mut power = 60;",
+            "power = 100;"
+          ],
+          activeLine: 0,
+          terminal: "",
+          mistakeBox: {
+            bad: "let power = 60; power = 100; // ❌ Ошибка rustc: immutable variable",
+            good: "let mut power = 60; power = 100; // ✅ Добавили mut — всё работает",
+            why: "В Rust переменные по умолчанию неизменяемы ради безопасности."
+          }
+        }
+      ]
+    },
     theory: [
       {
-        heading: "1. let — бетон (как final), let mut — пластилин",
-        text: "<mark class=\"hl-rust\">let hp = 100;</mark> изменить нельзя. Нужна изменяемая переменная — явно допиши слово <mark class=\"hl-warn\">mut</mark>: <code>let mut hp = 100;</code>. Это сразу видно при чтении кода."
+        heading: "1. Простыми словами: let (бетон) vs let mut (пластилин)",
+        text: "<b>💡 Аналогия:</b> Переменная — это ячейка в памяти с биркой. <mark class=\"hl-rust\">let hp = 100;</mark> — запаянная ячейка, её нельзя переписать. Допишешь <mark class=\"hl-warn\">mut</mark> (<code>let mut hp = 100;</code>) — и её можно спокойно менять.<br><b>🧩 Лёгкий пример:</b> <code>let mut x = 10; x += 5;</code> → станет <code>15</code>."
       },
       {
-        heading: "2. Shadowing (перекрытие let x = ...)",
-        text: "Зачем писать повторный <mark class=\"hl-tip\">let x = ...;</mark> вместо <code>mut</code>? Чтобы не придумывать имена вроде <code>fuel_str</code> и <code>fuel_num</code> — новая переменная с тем же именем может даже <b>сменить тип</b> (из строки в число) и остаться неизменяемой!"
+        heading: "2. Shadowing: новое let с тем же именем",
+        text: "<b>💡 Зачем:</b> Чтобы не плодить переменные <code>fuel_str</code> и <code>fuel_num</code>. Повторный <mark class=\"hl-tip\">let fuel = 100;</mark> создаёт новую переменную с тем же именем — она даже может <b>сменить тип</b> со строки на число!"
       },
       {
-        heading: "3. Кортеж (Tuple) и Массив [T; N]",
-        text: "Зачем круглые скобки в <mark class=\"hl-rust\">let info = (42, true);</mark>? Это <b>кортеж</b> — он склеивает значения <b>разных типов</b>, достаются они через точку: <code>info.0</code>, <code>info.1</code>. А квадратные <code>[10, 20, 30]</code> — это <b>массив</b> одного типа, индексы как обычно: <code>arr[0]</code>."
+        heading: "3. Массивы [] (индексы с нуля!) и Кортежи ()",
+        text: "<b>💡 Как запомнить:</b><br>• <b>Массив</b> <mark class=\"hl-rust\">[10, 20, 30]</mark> — ячейки одного типа. Первый элемент — <code>arr[0]</code>, второй — <code>arr[1]</code>!<br>• <b>Кортеж</b> <mark class=\"hl-tip\">(42, true)</mark> — склейка разных типов (число + bool), достаются через точку: <code>info.0</code>, <code>info.1</code>."
       }
     ],
     trace: {
@@ -153,19 +297,88 @@ window.RUST_LEVELS = [
     badge: "LVL 2",
     title: "Поток управления: if, loop, for и Функции",
     subtitle: "Условия без (), возврат без ';', break со значением и диапазоны 1..=5",
-    story: "В Rust условия <code>if</code> и циклы <code>for</code> пишутся без круглых скобок <code>()</code>, зато умеют сами возвращать готовое значение прямо в переменную!",
+    story: "В Java и C вокруг if всегда нужны круглые скобки (). В Rust их убрали, чтобы код читался как чистый текст — а сам if и цикл loop научились возвращать готовый результат!",
+    video: {
+      title: "🎬 Условия без (), циклы for/loop и возврат из функции",
+      duration: "01:30",
+      scenes: [
+        {
+          badge: "1. Функция без ';'",
+          title: "Последняя строка без ; — это ответ функции",
+          narration: "Смотри внимательно на это правило: если в конце функции стоит строка x * 3 без точки с запятой, то это готовый ответ (как return x * 3). Но стоит случайно поставить точку с запятой — и функция вернёт пустоту!",
+          memory: [
+            { label: "x * 3 (без ;)", value: "27 ✅", kind: "ok", note: "Возвращает число" },
+            { label: "x * 3; (с ;)", value: "() ❌", kind: "err", note: "Превратилось в пустоту!" }
+          ],
+          codeLines: [
+            "fn triple(x: i32) -> i32 {",
+            "    x * 3 // без точки с запятой!",
+            "}"
+          ],
+          activeLine: 1,
+          terminal: "27"
+        },
+        {
+          badge: "2. if без скобок",
+          title: "Развилка if прямо в переменную",
+          narration: "В Rust пишем if speed > 50 без круглых скобок. Более того, if можно присвоить в переменную как готовое значение: если больше 50 — вернёт FAST, иначе — SLOW!",
+          memory: [
+            { label: "speed", value: "80", kind: "stack", note: "80 > 50 → true" },
+            { label: "label", value: "\"FAST\"", kind: "ok", note: "if вернул строку!" }
+          ],
+          codeLines: [
+            "let speed = 80;",
+            "let label = if speed > 50 { \"FAST\" } else { \"SLOW\" };"
+          ],
+          activeLine: 1,
+          terminal: "FAST"
+        },
+        {
+          badge: "3. Циклы for и loop",
+          title: "1..5 (без пятёрки) vs 1..=5 (включительно)",
+          narration: "Цикл for прогоняет переменную по диапазону: 1..4 даст 1, 2, 3, а 1..=4 со знаком равно включит и четвёрку! А бесконечный цикл loop умеет выходить с результатом через break значение.",
+          memory: [
+            { label: "1..=4", value: "1, 2, 3, 4", kind: "stack", note: "= включает конец" },
+            { label: "sum", value: "0 → 1 → 3 → 6 → 10", kind: "ok", note: "Накопление в цикле" }
+          ],
+          codeLines: [
+            "let mut sum = 0;",
+            "for i in 1..=4 { sum += i; }",
+            "println!(\"Sum: {}\", sum);"
+          ],
+          activeLine: 1,
+          terminal: "Sum: 10"
+        },
+        {
+          badge: "4. Частая ошибка",
+          title: "Круглые скобки в if и лишняя ; в возврате",
+          narration: "Если ты пришёл с Java или JS, рука так и тянется поставить точку с запятой после последней строки функции. Убирай её — и компилятор сразу обрадуется!",
+          memory: [],
+          codeLines: [
+            "fn triple(x: i32) -> i32 { x * 3 }"
+          ],
+          activeLine: 0,
+          terminal: "27",
+          mistakeBox: {
+            bad: "fn triple(x: i32) -> i32 { x * 3; } // ❌ Вернулся пустой тип () вместо i32",
+            good: "fn triple(x: i32) -> i32 { x * 3 }  // ✅ Без ; — возвращается i32",
+            why: "Точка с запятой в Rust превращает выражение-значение в пустую инструкцию ()."
+          }
+        }
+      ]
+    },
     theory: [
       {
-        heading: "1. Почему у последней строки нет ';'",
-        text: "В <mark class=\"hl-rust\">fn sq(x: i32) -> i32 { x * x }</mark> последняя строка без точки с запятой — это <b>возвращаемый результат</b> (как <code>return x * x;</code> в Java). Поставишь <mark class=\"hl-warn\">;</mark> — результат выбросится и вернётся «пустой тип» <code>()</code> (аналог <code>void</code>)."
+        heading: "1. Простыми словами: почему у последней строки нет ';'",
+        text: "<b>💡 Правило:</b> В <mark class=\"hl-rust\">fn sq(x: i32) -> i32 { x * x }</mark> последняя строка без <code>;</code> — это возвращаемый ответ (как <code>return x * x;</code>). Поставишь <mark class=\"hl-warn\">;</mark> — ответ выбросится и вернётся пустота <code>()</code>."
       },
       {
-        heading: "2. if и while — БЕЗ круглых скобок ()!",
-        text: "В отличие от Java (<code>if (ok)</code>), в Rust вокруг условия скобки <b>НЕ нужны</b>: <mark class=\"hl-tip\">if ok { \"UP\" } else { \"DOWN\" }</mark>. Более того, <code>if</code> заменяет тернарник <code>? :</code> — его можно присвоить в <code>let</code>! А цикл <mark class=\"hl-rust\">loop { ... break val; }</mark> возвращает найденное через <code>break</code>."
+        heading: "2. if и loop без скобок () — как мини-функции",
+        text: "<b>🧩 Лёгкий пример:</b><br><code>let label = if speed > 50 { \"FAST\" } else { \"SLOW\" };</code><br>Скобки <code>()</code> вокруг условия не нужны! А цикл <mark class=\"hl-tip\">loop { ... if n == 9 { break n * 10; } }</mark> сам выкидывает найденное число наружу через <code>break</code>."
       },
       {
-        heading: "3. Цикл for и диапазон 1..=5",
-        text: "<code>for i in 1..5</code> пройдёт 1, 2, 3, 4 (тоже без <code>()</code>!). Добавь равно <mark class=\"hl-tip\">1..=5</mark>, чтобы включить и пятёрку."
+        heading: "3. Цикл for и разница 1..4 vs 1..=4",
+        text: "<code>for i in 1..4</code> пройдёт <code>1, 2, 3</code>. Добавь равно: <mark class=\"hl-tip\">1..=4</mark> — пройдёт <code>1, 2, 3, 4</code> включительно (сумма = 10)."
       }
     ],
     trace: {
@@ -239,20 +452,95 @@ window.RUST_LEVELS = [
     id: 3,
     badge: "LVL 3",
     title: "Великий Охранник Ownership",
-    subtitle: "Move vs Copy, ссылки &T / &mut T (заимствование) и срезы &s[0..4]",
-    story: "В Java память убирает Garbage Collector с паузами. В Rust память освобождается мгновенно и сама — за счёт правила «у каждого объекта в куче только один владелец».",
+    subtitle: "Stack vs Heap: Move vs Copy, ссылки &T / &mut T и срезы &word[0..4]",
+    story: "Главный секрет скорости Rust! Вместо медленного сборщика мусора как в Java, здесь работает правило «у каждого объекта в куче только один хозяин».",
+    video: {
+      title: "🎬 Stack vs Heap, переезд Move и одалживание через &",
+      duration: "01:40",
+      scenes: [
+        {
+          badge: "1. Stack vs Heap",
+          title: "Число в стеке копируется, строка в куче — переезжает",
+          narration: "Простые числа вроде i32 лежат в быстром стеке — они лёгкие и просто копируются. А большая строка String лежит в куче Heap. Если передать её в функцию без значка &, она буквально ПЕРЕЕДЕТ туда, а старая переменная закроется!",
+          memory: [
+            { label: "Stack: x = 5", value: "Копия y = 5", kind: "stack", note: "Числа копируются легко" },
+            { label: "Heap: s", value: "\"Rust\"", kind: "heap", note: "Тяжёлый объект в куче" },
+            { label: "После Move", value: "s ❌ → s2 ✅", kind: "dead", note: "Владелец только один!" }
+          ],
+          codeLines: [
+            "let s = String::from(\"Rust\");",
+            "let s2 = s; // переезд (Move): s закрыта!"
+          ],
+          activeLine: 1,
+          terminal: ""
+        },
+        {
+          badge: "2. Ссылка & (Одолжить)",
+          title: "Как дать почитать и не потерять переменную",
+          narration: "Представь: у тебя есть книга. Отдать её навсегда — это Move. А дать сфотографировать или почитать на 5 минут — это ссылка &s! После функции show(&text) строка text всё ещё твоя и отлично печатается дальше!",
+          memory: [
+            { label: "text (владелец)", value: "\"Hi\"", kind: "ok", note: "Осталась жива!" },
+            { label: "msg: &String", value: "указатель → text", kind: "ref", note: "Только чтение (&)" }
+          ],
+          codeLines: [
+            "fn show(msg: &String) { println!(\"{}\", msg); }",
+            "let text = String::from(\"Hi\");",
+            "show(&text); // одолжили",
+            "println!(\"{}\", text); // работает!"
+          ],
+          activeLine: 2,
+          terminal: "Hi"
+        },
+        {
+          badge: "3. &mut и * (Править чужое)",
+          title: "Изменяемая ссылка &mut и разыменование *",
+          narration: "Если функции нужно изменить чужое число, передаём &mut my_hp — разрешение на правку. А внутри функции пишем *hp += 25: звёздочка * означает «пройди по ссылке внутрь коробки и поменяй само число»!",
+          memory: [
+            { label: "my_hp", value: "100 → 125", kind: "ok", note: "Изменилось на месте" },
+            { label: "hp: &mut i32", value: "*hp += 25", kind: "ref", note: "* открывает значение" }
+          ],
+          codeLines: [
+            "fn boost(hp: &mut i32) { *hp += 25; }",
+            "let mut my_hp = 100;",
+            "boost(&mut my_hp);"
+          ],
+          activeLine: 0,
+          terminal: "HP: 125"
+        },
+        {
+          badge: "4. Срезы и Ошибка",
+          title: "Срез &word[0..4] — окно в кусок строки",
+          narration: "Срез &word[0..4] ничего не копирует в памяти — это просто окошко с 0-го по 4-й байт (не включая 4). Так из \"RustRush\" мгновенно получаем \"Rust\"!",
+          memory: [
+            { label: "word", value: "[R][u][s][t][R][u][s][h]", kind: "heap", note: "Байты 0..8" },
+            { label: "&word[0..4]", value: "\"Rust\"", kind: "ok", note: "Окно 0,1,2,3" }
+          ],
+          codeLines: [
+            "let word = String::from(\"RustRush\");",
+            "let part = &word[0..4];"
+          ],
+          activeLine: 1,
+          terminal: "Rust",
+          mistakeBox: {
+            bad: "show(text); println!(\"{}\", text); // ❌ borrow of moved value: text уехал в show",
+            good: "show(&text); println!(\"{}\", text); // ✅ Одолжили по & — text остался дома",
+            why: "У значения String всегда только один владелец; & даёт временный доступ без передачи прав."
+          }
+        }
+      ]
+    },
     theory: [
       {
-        heading: "1. Move — переезд владельца",
-        text: "Тяжёлые типы в куче (<code>String</code>, <code>Vec</code>) при передаче <mark class=\"hl-warn\">переезжают (Move)</mark>: старая переменная закрывается, чтобы память не удалилась дважды. Простые числа (<code>i32</code>) копируются автоматически (<code>Copy</code>)."
+        heading: "1. Простыми словами: Move vs Copy (Стек и Куча)",
+        text: "<b>💡 Аналогия:</b> Обычное число <code>i32</code> — как листок с цифрой: его легко скопировать. А <code>String</code> — как тяжёлая папка документов в куче (Heap): если передать её в функцию <code>show(text)</code> без значка <code>&amp;</code>, папка <mark class=\"hl-warn\">переедет (Move)</mark>, и старая переменная <code>text</code> закроется."
       },
       {
-        heading: "2. Ссылки &T и &mut T (одолжить, не отдавая)",
-        text: "Чтобы дать почитать строку не теряя её — пишем <mark class=\"hl-tip\">&amp;T</mark> (читателей сколько угодно). Чтобы функция могла <b>изменить</b> чужую переменную — передаём изменяемую ссылку <mark class=\"hl-rust\">&amp;mut T</mark> (и разыменовываем через <code>*x</code>, если меняем число)."
+        heading: "2. Ссылки &T и &mut T (одолжить почитать или поправить)",
+        text: "<b>🧩 Лёгкий пример:</b><br>• Дать почитать: <code>fn show(msg: &amp;String)</code> и вызов <code>show(&amp;text)</code> — читателей сколько угодно!<br>• Дать изменить: <code>fn boost(hp: &amp;mut i32) { *hp += 25; }</code> и вызов <code>boost(&amp;mut my_hp)</code>. Звёздочка <mark class=\"hl-rust\">*hp</mark> достаёт само число по ссылке."
       },
       {
-        heading: "3. Срезы (Slices) &word[0..4]",
-        text: "Срез <mark class=\"hl-tip\">&amp;s[0..4]</mark> — это лёгкое «окно» в кусок строки или массива без копирования лишних байтов."
+        heading: "3. Срезы &word[0..4] + ⚠ Частая ошибка",
+        text: "Срез <mark class=\"hl-tip\">&amp;word[0..4]</mark> — это окно в первые 4 байта (индексы 0, 1, 2, 3) без копирования памяти.<br><b>⚠ Ошибка:</b> <code>borrow of moved value</code> значит ты забыл поставить <code>&amp;</code> при передаче строки!"
       }
     ],
     trace: {
@@ -313,20 +601,93 @@ window.RUST_LEVELS = [
     id: 4,
     badge: "LVL 4",
     title: "Enums, Option, Result и Оператор ?",
-    subtitle: "Почему в Rust нет NullPointerException и try/catch",
-    story: "В Java главная головная боль — неожиданный <code>null</code> и исключения. В Rust «пустота» и «ошибка» — это обычные значения <code>Option</code> и <code>Result</code>, которые компилятор заставляет обработать заранее!",
+    subtitle: "Почему в Rust нет NullPointerException и как безопасно распаковать результат",
+    story: "В Java программа часто падает из-за внезапного null. В Rust пустота (Option) и ошибка (Result) — это аккуратные закрытые коробочки, которые компилятор заставит открыть заранее!",
+    video: {
+      title: "🎬 Option, Result, match и волшебный оператор ?",
+      duration: "01:30",
+      scenes: [
+        {
+          badge: "1. Option (вместо null)",
+          title: "Либо Some(значение), либо None (пусто)",
+          narration: "Представь закрытый подарочный пакет Option. Внутри либо есть вещь Some(10), либо пусто None. Чтобы не гадать и не упасть с ошибкой, можно написать .unwrap_or(10): если пусто — подставится запасное число 10!",
+          memory: [
+            { label: "ammo", value: "None (пусто)", kind: "dead", note: "Значения нет" },
+            { label: ".unwrap_or(10)", value: "10 ✅", kind: "ok", note: "Запасное значение" }
+          ],
+          codeLines: [
+            "let ammo: Option<i32> = None;",
+            "let count = ammo.unwrap_or(10);",
+            "println!(\"Ammo: {}\", count);"
+          ],
+          activeLine: 1,
+          terminal: "Ammo: 10"
+        },
+        {
+          badge: "2. Result и match",
+          title: "Успех Ok(v) или Ошибка Err(e)",
+          narration: "Result — это конверт с ответом операции: либо Ok(200), либо Err(\"fail\"). Конструкция match проверяет оба варианта по очереди: если пришёл Ok(v) — достаём число v в нашу руку и печатаем!",
+          memory: [
+            { label: "res", value: "Ok(200)", kind: "ok", note: "Успешная ветка" },
+            { label: "Ok(v) =>", value: "v = 200", kind: "stack", note: "Переменная v распакована" }
+          ],
+          codeLines: [
+            "match res {",
+            "    Ok(v) => println!(\"OK: {}\", v),",
+            "    Err(e) => println!(\"ERR: {}\", e),",
+            "}"
+          ],
+          activeLine: 1,
+          terminal: "OK: 200"
+        },
+        {
+          badge: "3. Оператор ?",
+          title: "Знак ? — распаковщик в 1 символ",
+          narration: "Когда функций много, писать match каждый раз утомительно. Просто ставишь ? перед точкой с запятой: если внутри Ok(5) — достанется 5, а если Err — функция мгновенно вернёт ошибку наверх!",
+          memory: [
+            { label: "get_code()?", value: "Ok(5) → c = 5", kind: "ok", note: "? сам открыл Result" },
+            { label: "Ok(c * 2)", value: "Ok(10)", kind: "stack", note: "Умножили и вернули" }
+          ],
+          codeLines: [
+            "fn boot() -> Result<i32, &'static str> {",
+            "    let c = get_code()?;",
+            "    Ok(c * 2)",
+            "}"
+          ],
+          activeLine: 1,
+          terminal: "Ok(10)"
+        },
+        {
+          badge: "4. Частая ошибка",
+          title: "Забыли {} в match или ? в конце",
+          narration: "В ветке Ok(v) => println!(\"OK: {}\", v) важно не забыть окошко {}, иначе число v просто не попадёт в строку!",
+          memory: [],
+          codeLines: [
+            "let c = get_code()?;",
+            "Ok(v) => println!(\"OK: {}\", v),"
+          ],
+          activeLine: 0,
+          terminal: "OK: 200",
+          mistakeBox: {
+            bad: "let c = get_code(); Ok(c * 2) // ❌ Нельзя умножать Result<i32, _> на 2",
+            good: "let c = get_code()?; Ok(c * 2) // ✅ ? достал i32 из Ok, теперь c * 2 работает",
+            why: "Без ? или match ты держишь закрытую коробку Result, а не само число внутри."
+          }
+        }
+      ]
+    },
     theory: [
       {
-        heading: "1. Option<T> вместо null",
-        text: "Если значения может не быть — это <code>Option&lt;T&gt;</code>: либо <mark class=\"hl-tip\">Some(x)</mark>, либо <mark class=\"hl-warn\">None</mark>. Быстро достать с запасным значением можно через <code>.unwrap_or(0)</code> или разобрать через <code>match</code>."
+        heading: "1. Простыми словами: Option<T> вместо null",
+        text: "<b>💡 Аналогия:</b> <code>Option&lt;T&gt;</code> — закрытая коробка: внутри либо <mark class=\"hl-tip\">Some(x)</mark>, либо <mark class=\"hl-warn\">None</mark> (пусто). Чтобы безопасно достать значение с запасом на случай пустоты, пишем <code>ammo.unwrap_or(10)</code>."
       },
       {
-        heading: "2. Result<T, E> — успех или ошибка",
-        text: "Если операция может упасть (файл, сеть) — она возвращает <mark class=\"hl-rust\">Ok(val)</mark> или <mark class=\"hl-warn\">Err(e)</mark>. Раскрываем в <code>match</code> по веткам (в каждом <code>println!</code> нужно не забыть передать переменную, если есть <code>{}</code>!)."
+        heading: "2. Result<T, E> и разбор через match",
+        text: "<b>🧩 Лёгкий пример:</b> Операция возвращает <mark class=\"hl-rust\">Ok(200)</mark> или <mark class=\"hl-warn\">Err(e)</mark>. В <code>match res</code> разбираем оба случая:<br><code>Ok(v) => println!(\"OK: {}\", v),</code> — если успех, число сразу попадёт в <code>v</code>."
       },
       {
-        heading: "3. Оператор ? — выход при ошибке за 1 символ",
-        text: "Знак вопроса в <mark class=\"hl-rust\">let v = step()?;</mark> сам распакует <code>Ok(v)</code> или мгновенно вернёт <code>Err</code> из функции наверх."
+        heading: "3. Оператор ? + ⚠ Частая ошибка",
+        text: "Знак вопроса <mark class=\"hl-rust\">let c = get_code()?;</mark> сам открывает <code>Ok(c)</code>, а при <code>Err</code> сразу выходит из функции.<br><b>⚠ Ошибка:</b> Забыть <code>?</code> перед <code>;</code> — тогда компилятор скажет, что нельзя умножать коробку <code>Result</code> на число!"
       }
     ],
     trace: {
@@ -385,16 +746,74 @@ window.RUST_LEVELS = [
     id: 5,
     badge: "LVL 5",
     title: "Структуры, #[derive(Debug)] и Traits",
-    subtitle: "Чистое ООП без наследования: struct, impl и общие интерфейсы",
-    story: "В Rust нет классов и запутанных цепочек наследования как в Java. Вместо них: <code>struct</code> (данные) + <code>impl</code> (методы) + <code>trait</code> (контракт, как interface).",
+    subtitle: "Данные отдельно (struct), поведение отдельно (impl и trait)",
+    story: "В Rust нет сложных деревьев классов, как в Java. Вместо этого всё супер-логично: struct хранит поля, impl добавляет методы, а trait задаёт общий контракт (как interface).",
+    video: {
+      title: "🎬 Struct, магия #[derive(Debug)] и Трейты за 1 минуту",
+      duration: "01:20",
+      scenes: [
+        {
+          badge: "1. Аналогия struct",
+          title: "Struct — чертёж с полями (паспорт объекта)",
+          narration: "Представь чертёж дрона: у него есть номер id: i32. В Rust данные хранятся в struct Drone. А чтобы распечатать весь этот чертёж одной командой через {:?}, просто наклей сверху стикер #[derive(Debug)]!",
+          memory: [
+            { label: "#[derive(Debug)]", value: "Стикер печати", kind: "ref", note: "Включает {:?}" },
+            { label: "d: Drone", value: "{ id: 7 }", kind: "stack", note: "Поле id внутри" }
+          ],
+          codeLines: [
+            "#[derive(Debug)]",
+            "struct Drone { id: i32 }",
+            "let d = Drone { id: 7 };",
+            "println!(\"{:?}\", d);"
+          ],
+          activeLine: 0,
+          terminal: "Drone { id: 7 }"
+        },
+        {
+          badge: "2. Trait и impl",
+          title: "Trait — договор умений, impl — реализация",
+          narration: "Trait — это как договор: «любой, кто подпишет Alert, обязан уметь делать beep()». Пишем impl Alert for Sensor — и теперь Sensor умеет отвечать BEEP! Вызывается прямо через точку: s.beep().",
+          memory: [
+            { label: "trait Alert", value: "fn beep(&self)", kind: "ref", note: "Контракт" },
+            { label: "Sensor", value: "impl Alert → \"BEEP!\"", kind: "ok", note: "Умение подключено" }
+          ],
+          codeLines: [
+            "trait Alert { fn beep(&self) -> &'static str; }",
+            "struct Sensor;",
+            "impl Alert for Sensor {",
+            "    fn beep(&self) -> &'static str { \"BEEP!\" }",
+            "}"
+          ],
+          activeLine: 3,
+          terminal: "BEEP!"
+        },
+        {
+          badge: "3. Частая ошибка",
+          title: "Забыл #[derive(Debug)] над struct",
+          narration: "Без строки #[derive(Debug)] прямо над struct компилятор откажется печатать структуру через {:?}. Запомни этот стикер — он экономит кучу кода!",
+          memory: [],
+          codeLines: [
+            "#[derive(Debug)]",
+            "struct Drone { id: i32 }"
+          ],
+          activeLine: 0,
+          terminal: "Drone { id: 7 }",
+          mistakeBox: {
+            bad: "struct Drone { id: i32 } println!(\"{:?}\", d); // ❌ Drone doesn't implement Debug",
+            good: "#[derive(Debug)] struct Drone { id: i32 }        // ✅ Автоматическая печать работает!",
+            why: "В Rust отладочная печать подключается явно одной строчкой #[derive(Debug)]."
+          }
+        }
+      ]
+    },
     theory: [
       {
-        heading: "1. struct + #[derive(Debug)]",
-        text: "Чтобы напечатать свою структуру через <code>{:?}</code>, достаточно повесить сверху <mark class=\"hl-tip\">#[derive(Debug)]</mark> — компилятор сам сгенерирует код печати."
+        heading: "1. Простыми словами: struct + #[derive(Debug)]",
+        text: "<b>💡 Аналогия:</b> <code>struct Drone { id: i32 }</code> — это карточка с полями (данные). Чтобы её можно было распечатать через <code>{:?}</code>, вешаем сверху «наклейку» <mark class=\"hl-tip\">#[derive(Debug)]</mark>."
       },
       {
-        heading: "2. impl и Трейты (как interface в Java)",
-        text: "<mark class=\"hl-rust\">trait Pilot { fn fly(&self); }</mark> задаёт правило. Любой <code>struct</code> реализует этот контракт блоком <code>impl Pilot for Drone</code>."
+        heading: "2. Трейты (trait + impl) вместо интерфейсов",
+        text: "<b>🧩 Лёгкий пример:</b><br><code>trait Alert { fn beep(&self) -> &'static str; }</code> — список умений.<br><code>impl Alert for Sensor { ... }</code> — учит структуру <code>Sensor</code> выполнять этот метод без <code>;</code> в конце возвращаемой строки."
       }
     ],
     trace: {
@@ -442,16 +861,74 @@ window.RUST_LEVELS = [
     id: 6,
     badge: "LVL 6",
     title: "Коллекции, Замыкания |x| и Итераторы",
-    subtitle: "Vec, HashMap и конвейеры .iter().filter().map()",
-    story: "В Rust цепочки итераторов не тормозят! Компилятор разворачивает <code>.iter().filter().map()</code> в такой же быстрый машинный код, как ручной цикл.",
+    subtitle: "Гибкий список Vec, словарь HashMap и конвейер .iter().filter().map()",
+    story: "Обычный массив не умеет расти. А Vec (вектор) и HashMap умеют! Плюс итераторы позволяют фильтровать и умножать данные как на конвейере — без лишних циклов.",
+    video: {
+      title: "🎬 Vec, HashMap и конвейер .filter().map().sum()",
+      duration: "01:25",
+      scenes: [
+        {
+          badge: "1. Vec и HashMap",
+          title: "Растущий список и словарь «Имя → Балл»",
+          narration: "Vec — это резиновый массив, куда можно докладывать элементы через .push(). А HashMap — это телефонная книга: по ключу \"Ferris\" сразу достаётся число 99!",
+          memory: [
+            { label: "vec![1, 2, 3]", value: "Heap [1, 2, 3]", kind: "heap", note: "Может расти" },
+            { label: "scores[\"Ferris\"]", value: "99", kind: "ok", note: "Поиск по ключу" }
+          ],
+          codeLines: [
+            "let mut scores = HashMap::new();",
+            "scores.insert(\"Ferris\", 99);",
+            "println!(\"{}\", scores[\"Ferris\"]);"
+          ],
+          activeLine: 1,
+          terminal: "99"
+        },
+        {
+          badge: "2. Конвейер данных",
+          title: "Как работает .filter().map().sum()",
+          narration: "Представь заводскую ленту. Заходят числа [1, 2, 3]. Первый станок .filter(|x| **x > 1) пропускает только 2 и 3. Второй станок .map(|x| x * 2) умножает их на 2 — получаем 4 и 6. А .sum() в конце складывает всё в 10!",
+          memory: [
+            { label: "Вход", value: "[1, 2, 3]", kind: "stack", note: "Исходный Vec" },
+            { label: "filter > 1", value: "[2, 3]", kind: "ref", note: "1 отсеялась" },
+            { label: "map * 2", value: "[4, 6]", kind: "ref", note: "Умножили" },
+            { label: "sum()", value: "10 ✅", kind: "ok", note: "4 + 6 = 10" }
+          ],
+          codeLines: [
+            "let v = vec![1, 2, 3];",
+            "let s: i32 = v.iter()",
+            "    .filter(|x| **x > 1)",
+            "    .map(|x| x * 2)",
+            "    .sum();"
+          ],
+          activeLine: 3,
+          terminal: "10"
+        },
+        {
+          badge: "3. Частая ошибка",
+          title: "Почему в filter иногда две звёздочки **x?",
+          narration: "v.iter() даёт ссылку &i32, а filter даёт ещё одну ссылку на неё — &&i32! Поэтому **x просто снимает обе обёртки, чтобы сравнить чистое число с 1.",
+          memory: [],
+          codeLines: [
+            ".filter(|x| **x > 1).map(|x| x * 2).sum()"
+          ],
+          activeLine: 0,
+          terminal: "10",
+          mistakeBox: {
+            bad: ".filter(|x| x > 1)  // ❌ Сравниваем ссылку &&i32 с числом 1",
+            good: ".filter(|x| **x > 1) // ✅ Разыменовали до i32 — сравнение работает",
+            why: "Итератор и filter оборачивают элементы в ссылки, чтобы не копировать лишнего."
+          }
+        }
+      ]
+    },
     theory: [
       {
-        heading: "1. Vec<T> и HashMap<K, V>",
-        text: "<mark class=\"hl-rust\">let mut v = vec![1, 2, 3];</mark> — динамический список (как <code>ArrayList</code>). <mark class=\"hl-tip\">HashMap</mark> — словарь ключ-значение."
+        heading: "1. Простыми словами: Vec<T> и HashMap<K, V>",
+        text: "<b>💡 Аналогия:</b> <mark class=\"hl-rust\">vec![1, 2, 3]</mark> — список, который умеет расти (<code>.push()</code>). <mark class=\"hl-tip\">HashMap</mark> — словарь, где по слову-ключу хранится значение: <code>scores.insert(\"Ferris\", 99);</code>."
       },
       {
-        heading: "2. Замыкания |x| вместо (x) ->",
-        text: "Анонимная функция в Rust пишется в палочках: <mark class=\"hl-warn\">|x| x * 2</mark>. Её сразу удобно передавать в <code>.filter(...)</code>, <code>.map(...)</code> и <code>.sum()</code>."
+        heading: "2. Замыкания |x| и конвейер .filter().map().sum()",
+        text: "<b>🧩 Лёгкий пример:</b> Мини-функция в палочках <mark class=\"hl-warn\">|x| x * 2</mark> говорит что сделать с каждым элементом.<br><code>v.iter().filter(|x| **x > 1).map(|x| x * 2).sum()</code> → из <code>[1, 2, 3]</code> оставит <code>2, 3</code>, умножит на <code>2</code> (<code>4, 6</code>) и сложит в <code>10</code>!"
       }
     ],
     trace: {
@@ -502,16 +979,72 @@ window.RUST_LEVELS = [
     id: 7,
     badge: "LVL 7",
     title: "Умные указатели Box и Потоки",
-    subtitle: "Box<T> (куча), thread::spawn(move || ...) и join()",
-    story: "В C++ многопоточность — минное поле гонок данных. В Rust гонку данных невозможно даже скомпилировать: компилятор проверяет потоки ещё до запуска!",
+    subtitle: "Box<T> (кладём в кучу Heap), thread::spawn(move || ...) и join()",
+    story: "В обычных языках два потока могут одновременно поменять одну переменную и всё сломать. В Rust компилятор проверяет потоки заранее — с помощью move и join()!",
+    video: {
+      title: "🎬 Box в куче Heap и безопасные потоки move || + join()",
+      duration: "01:25",
+      scenes: [
+        {
+          badge: "1. Box<T>",
+          title: "На стеке ярлык-указатель, в куче — само значение",
+          narration: "Обычно i32 лежит в стеке. Если обернуть его в Box::new(42), само число 42 переедет на склад в кучу Heap, а на стеке останется лёгкий указатель-адрес. При этом с Box можно печатать и работать почти как с обычным числом!",
+          memory: [
+            { label: "Stack: b", value: "адрес → Heap", kind: "ref", note: "Лёгкий указатель" },
+            { label: "Heap", value: "42", kind: "heap", note: "Данные в куче" }
+          ],
+          codeLines: [
+            "let b = Box::new(42);",
+            "println!(\"Box: {}\", b);"
+          ],
+          activeLine: 0,
+          terminal: "Box: 42"
+        },
+        {
+          badge: "2. Поток + move ||",
+          title: "Переносим данные внутрь потока и ждём join()",
+          narration: "Когда мы запускаем второй поток thread::spawn, главный поток может закончиться раньше и удалить строку msg! Поэтому пишем слово move || — поток забирает msg себе целиком. А в конце вызываем handle.join().unwrap(), чтобы главный поток честно дождался результата!",
+          memory: [
+            { label: "Главный поток", value: "ждёт join()", kind: "stack", note: "Не закроется рано" },
+            { label: "Дочерний поток", value: "владеет msg", kind: "ok", note: "move || перенёс msg" }
+          ],
+          codeLines: [
+            "let msg = String::from(\"Thread Done!\");",
+            "let handle = thread::spawn(move || {",
+            "    println!(\"{}\", msg);",
+            "});",
+            "handle.join().unwrap();"
+          ],
+          activeLine: 1,
+          terminal: "Thread Done!"
+        },
+        {
+          badge: "3. Частая ошибка",
+          title: "Забыл слово move или не дождался join()",
+          narration: "Без слова move поток пытается лишь подглядывать за переменной извне, и компилятор кричит: «А вдруг main умрёт раньше? Забери переменную через move!»",
+          memory: [],
+          codeLines: [
+            "thread::spawn(move || { println!(\"{}\", msg); });",
+            "handle.join().unwrap();"
+          ],
+          activeLine: 0,
+          terminal: "Thread Done!",
+          mistakeBox: {
+            bad: "thread::spawn(|| { println!(\"{}\", msg); }); // ❌ may outlive borrowed value msg",
+            good: "thread::spawn(move || { println!(\"{}\", msg); }); // ✅ move передал владение потоку",
+            why: "Поток может жить дольше функции, поэтому должен владеть своими данными."
+          }
+        }
+      ]
+    },
     theory: [
       {
-        heading: "1. Box<T> — положить значение в кучу (Heap)",
-        text: "<mark class=\"hl-rust\">let b = Box::new(42);</mark> кладёт данные в кучу, а на стеке держит лёгкий указатель. Это нужно для больших объектов, рекурсивных структур и трейтов."
+        heading: "1. Простыми словами: Box<T> (куча Heap)",
+        text: "<b>💡 Аналогия:</b> <mark class=\"hl-rust\">let b = Box::new(42);</mark> кладёт само число на большой склад (в кучу <code>Heap</code>), а в переменной <code>b</code> хранит компактный адрес. Удобно для больших данных и рекурсии."
       },
       {
-        heading: "2. Потоки: thread::spawn(move || ...)",
-        text: "Поток запускается за 1 строку с <code>move || { ... }</code> (<code>move</code> переносит переменные внутрь потока) и дожидается завершения через <mark class=\"hl-warn\">handle.join().unwrap();</mark>."
+        heading: "2. Потоки: move || и handle.join()",
+        text: "<b>🧩 Лёгкий пример:</b><br>1) <code>thread::spawn(move || { ... })</code> — слово <mark class=\"hl-warn\">move</mark> отдаёт переменную внутрь нового потока (чтобы не возникло гонки данных).<br>2) <code>handle.join().unwrap();</code> — заставляет главный поток подождать, пока дочерний всё допечатает!"
       }
     ],
     trace: {
@@ -562,14 +1095,76 @@ window.RUST_LEVELS = [
     id: 8,
     badge: "LVL 8",
     title: "Экосистема: Топ-Библиотеки и Фреймворки",
-    subtitle: "На чём реально пишут сайты, игры, CLI, мобильные либы и приложения на Rust",
-    story: "Сам язык — это база, а вся мощь Rust живёт на <b>crates.io</b>! Здесь собраны лучшие проверенные библиотеки (крейты), ради которых разработчики переходят на Rust.",
+    subtitle: "На чём реально пишут сайты, игры, CLI и приложения на Rust (Crates)",
+    story: "Язык Rust — как швейцарский нож, а готовые библиотеки (крейты) на crates.io — как турбо-насадки. Подключаешь в Cargo.toml за 2 секунды и строишь веб, UI или игры!",
+    video: {
+      title: "🎬 Что такое Crates, Cargo.toml и как устроен роутер Axum",
+      duration: "01:15",
+      scenes: [
+        {
+          badge: "1. Аналогия Crates",
+          title: "crates.io — магазин готовых кирпичиков",
+          narration: "Зачем писать парсер JSON или веб-сервер с нуля? В файле Cargo.toml (или на вкладке «ПК/Крейты») пишешь имя библиотеки — например serde или axum — и Cargo сам скачает и соберёт её!",
+          memory: [
+            { label: "Cargo.toml", value: "axum = \"0.7\"", kind: "ref", note: "Список крейтов" },
+            { label: "crates.io", value: "⬇ Tokio, Serde", kind: "ok", note: "Качаются сами" }
+          ],
+          codeLines: [
+            "// [dependencies] в Cargo.toml:",
+            "// tokio = { version = \"1\", features = [\"full\"] }",
+            "// axum = \"0.7\""
+          ],
+          activeLine: 2,
+          terminal: ""
+        },
+        {
+          badge: "2. Пример роутинга",
+          title: "Как сервер выбирает ответ через match",
+          narration: "В веб-фреймворке Axum или Actix запрос приходит со строкой пути — например \"/api/ping\". Мы проверяем её обычным match: если путь совпал — отдаём \"200 OK\", иначе _ => \"404 Not Found\". Просто и сверхбыстро!",
+          memory: [
+            { label: "path", value: "\"/api/ping\"", kind: "stack", note: "Входящий URL" },
+            { label: "Ответ match", value: "\"200 OK\" ✅", kind: "ok", note: "Статус-строка" }
+          ],
+          codeLines: [
+            "fn route(path: &str) -> &'static str {",
+            "    match path {",
+            "        \"/api/ping\" => \"200 OK\",",
+            "        _ => \"404 Not Found\",",
+            "    }",
+            "}"
+          ],
+          activeLine: 2,
+          terminal: "200 OK"
+        }
+      ]
+    },
     theory: [
       {
-        heading: "Главное о библиотеках (Crates)",
-        text: "В отличие от Python, в Rust лёгкая стандартная библиотека (<code>std</code>), зато в файле <mark class=\"hl-rust\">Cargo.toml</mark> (или через вкладку <b>«🖥 ПК/Крейты»</b>) за секунду подключаются топовые промышленные крейты."
+        heading: "1. Простыми словами: Библиотеки (Crates) и Cargo.toml",
+        text: "<b>💡 Аналогия:</b> Стандартная библиотека <code>std</code> лёгкая и быстрая, а всё остальное (веб-серверы, JSON, игры, UI) лежит на <b>crates.io</b>. В <mark class=\"hl-rust\">Cargo.toml</mark> (или в 1 клик во вкладке <b>«🖥 ПК/Крейты»</b>) подключаются готовые модули."
+      },
+      {
+        heading: "2. 🧩 Лёгкий пример веб-роута",
+        text: "Большинство веб-роутеров (Axum, Actix) сводятся к простому сопоставлению пути: <code>match path { \"/api/ping\" => \"200 OK\", _ => \"404 Not Found\" }</code>. Ветка <code>_</code> ловит все остальные неизвестные адреса!"
       }
     ],
+    trace: {
+      title: "Как веб-роутер разбирает путь через match",
+      lines: [
+        "fn route(path: &str) -> &'static str {",
+        "    match path {",
+        "        \"/api/ping\" => \"200 OK\",",
+        "        _ => \"404 Not Found\",",
+        "    }",
+        "}",
+        "fn main() { println!(\"{}\", route(\"/api/ping\")); }"
+      ],
+      steps: [
+        { line: 6, state: "Запрос /api/ping", out: "", note: "Вызываем route с адресом \"/api/ping\"." },
+        { line: 2, state: "Совпадение ветки 1", out: "", note: "Путь подошёл! Возвращаем \"200 OK\" (без ;!)." },
+        { line: 6, state: "Печать ответа", out: "200 OK", note: "Клиент получил статус 200 OK." }
+      ]
+    },
     cards: [
       {
         cat: "🌐 Веб-бэкенд и Async",
@@ -618,14 +1213,76 @@ window.RUST_LEVELS = [
     id: 9,
     badge: "LVL 9",
     title: "IDE, Плагины и Toolchain на ПК",
-    subtitle: "Как настроить рабочее место на компьютере как профи",
-    story: "Финальный отсек: настраиваем рабочий ПК! Правильные плагины в IDE делают Rust в 10 раз проще, потому что сразу рисуют типы, подсказывают <code>mut</code> и чинят ошибки на лету.",
+    subtitle: "Настраиваем рабочее место на компьютере + Финальный Босс курса",
+    story: "Финальный отсек! С правильными плагинами редактор сам подскажет типы, подсветит Borrow Checker и похвалит через clippy. А впереди — Босс-миссия на весь пройденный материал!",
+    video: {
+      title: "🎬 Инструменты на ПК (cargo check/clippy) и разбор Босс-миссии",
+      duration: "01:20",
+      scenes: [
+        {
+          badge: "1. Команды Cargo",
+          title: "4 главные команды разработчика",
+          narration: "На компьютере почти всё делает одна программа — cargo. cargo check за секунду проверяет код на ошибки, cargo run запускает проект, cargo fmt красиво выравнивает отступы, а cargo clippy даёт советы как опытный сеньор!",
+          memory: [
+            { label: "cargo check", value: "Быстрая проверка", kind: "ok", note: "Без сборки exe" },
+            { label: "cargo clippy", value: "Умный советник", kind: "ref", note: "Чистый код" },
+            { label: "cargo fmt", value: "Авто-красота", kind: "stack", note: "Ровные скобки" }
+          ],
+          codeLines: [
+            "cargo new my_app",
+            "cargo check",
+            "cargo clippy",
+            "cargo run"
+          ],
+          activeLine: 1,
+          terminal: "Finished `dev` profile"
+        },
+        {
+          badge: "2. Разбор Босса",
+          title: "Проверяем вектор проверок .iter().all(...)",
+          narration: "В финальной миссии есть вектор checks = vec![true, true, true]. Метод .iter().all(|&x| x) возвращает true, только если ВСЕ датчики дали true. Тогда возвращаем Ok(\"LAUNCHED!\") — и ракета взлетает!",
+          memory: [
+            { label: "checks", value: "[true, true, true]", kind: "stack", note: "Все true" },
+            { label: ".all(|&x| x)", value: "true → Ok(\"LAUNCHED!\")", kind: "ok", note: "Успешный старт!" }
+          ],
+          codeLines: [
+            "if checks.iter().all(|&x| x) {",
+            "    Ok(\"LAUNCHED!\")",
+            "} else {",
+            "    Err(\"ABORT\")",
+            "}"
+          ],
+          activeLine: 1,
+          terminal: "Ok(\"LAUNCHED!\")"
+        }
+      ]
+    },
     theory: [
       {
-        heading: "1. Базовый Toolchain: rustup + cargo",
-        text: "На ПК ставится один установщик с <mark class=\"hl-rust\">rustup.rs</mark> (или в 1 клик на вкладке <b>«🖥 ПК/Крейты»</b>). Главные команды: <code>cargo new app</code>, <code>cargo check</code> (мгновенная проверка типов), <mark class=\"hl-tip\">cargo clippy</mark> (советник по чистому коду) и <code>cargo fmt</code>."
+        heading: "1. Простыми словами: Toolchain (rustup + cargo)",
+        text: "<b>💡 Что ставить на ПК:</b> Один установщик <mark class=\"hl-rust\">rustup</mark> (во вкладке <b>«🖥 ПК/Крейты»</b> ставится в 1 клик!).<br>• <code>cargo new app</code> — создать проект<br>• <code>cargo check</code> — молниеносная проверка ошибок<br>• <mark class=\"hl-tip\">cargo clippy</mark> — подсказки как сделать код чище<br>• <code>cargo fmt</code> — автоформатирование."
+      },
+      {
+        heading: "2. 🧩 Как пройти Босс-миссию 9.1",
+        text: "Функция <code>launch</code> возвращает <code>Result</code>. Метод <code>checks.iter().all(|&amp;x| x)</code> проверяет, что все элементы равны <code>true</code>. В ветке <code>if</code> просто верни <mark class=\"hl-tip\">Ok(\"LAUNCHED!\")</mark> (без <code>;</code> в конце!)."
       }
     ],
+    trace: {
+      title: "Логика Босс-миссии: проверка всех датчиков",
+      lines: [
+        "fn launch(checks: Vec<bool>) -> Result<&'static str, &'static str> {",
+        "    if checks.iter().all(|&x| x) {",
+        "        Ok(\"LAUNCHED!\")",
+        "    } else {",
+        "        Err(\"ABORT\")",
+        "    }",
+        "}"
+      ],
+      steps: [
+        { line: 1, state: "checks = [true, true, true]", out: "", note: ".all(|&x| x) проверил каждый элемент — все true!" },
+        { line: 2, state: "Возврат Ok(\"LAUNCHED!\")", out: "Ok(\"LAUNCHED!\")", note: "Нет ; — результат пошёл наружу!" }
+      ]
+    },
     cards: [
       {
         cat: "💻 Лучшие IDE и что докачать",

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>RustRush v3.4.3 — Курс, 120 задач и Спринт</title>
+  <title>RustRush v3.5.0 — Курс, Видео-разбор, 120 задач и Google Sync</title>
   <link rel="icon" type="image/png" href="icon.png">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -13,7 +13,7 @@
       <div class="brand">
         <div class="brand-logo" aria-hidden="true" style="background:transparent;padding:0;box-shadow:none;"><img src="icon.png" alt="RustRush" style="width:100%;height:100%;border-radius:10px;display:block;"></div>
         <div>
-          <h1>RustRush <small style="font-size:11px;color:#ff9c66;">v3.4.3</small></h1>
+          <h1>RustRush <small style="font-size:11px;color:#ff9c66;">v3.5.0</small></h1>
           <span id="rank-label">Юнга Cargo • 🔥 1 дн.</span>
         </div>
       </div>
@@ -48,6 +48,36 @@
           </div>
         </div>
 
+        <div class="card sync-card" id="google-sync-card">
+          <div class="level-head">
+            <strong>☁ Синхронизация Google-аккаунта</strong>
+            <span class="badge" id="gsync-badge">Не подключён</span>
+          </div>
+          <p class="muted" id="gsync-status" style="margin:6px 0 8px;">
+            Войди через один Google-аккаунт на ПК и телефоне — XP, пройденные уроки, 120 задач и спринт будут общими (через приватную папку Google Drive AppData).
+          </p>
+          <div class="btn-row">
+            <button type="button" class="btn-primary" id="btn-gsync-login">🔵 Войти через Google</button>
+            <button type="button" class="btn-secondary" id="btn-gsync-now" hidden>↻ Синхронизировать</button>
+            <button type="button" class="btn-secondary" id="btn-gsync-logout" hidden>Выйти</button>
+          </div>
+          <details id="gsync-setup-details" style="margin-top:10px;">
+            <summary style="cursor:pointer; color:#a6d4ff; font-weight:600; font-size:12.5px;">⚙ Настройка Google OAuth (один раз, бесплатно)</summary>
+            <p class="muted" style="margin:6px 0 8px; font-size:12px;">
+              1. В <a href="https://console.cloud.google.com/apis/credentials" target="_blank" style="color:#8ec5ff;">Google Cloud Console</a> включи <b>Google Drive API</b> и создай OAuth Client ID типа <b>Desktop app (Приложение для ПК)</b>.<br>
+              2. Вставь сюда <b>Client ID</b> и <b>Client Secret</b> — этот же ключ работает и на ПК, и на Android!
+            </p>
+            <label for="gsync-client-id" class="muted" style="display:block; margin-bottom:4px; font-size:12px;">Google OAuth Client ID:</label>
+            <input type="text" id="gsync-client-id" class="text-input" placeholder="1234567890-xxxx.apps.googleusercontent.com">
+            <label for="gsync-client-secret" class="muted" style="display:block; margin:8px 0 4px; font-size:12px;">Client Secret (нужен для Desktop app):</label>
+            <input type="password" id="gsync-client-secret" class="text-input" placeholder="GOCSPX-...">
+            <div class="btn-row" style="margin-top:8px;">
+              <button type="button" class="chip-btn" id="btn-gsync-copy-cfg">📋 Копировать конфиг для второго устройства</button>
+              <button type="button" class="chip-btn" id="btn-gsync-paste-cfg">📥 Вставить конфиг</button>
+            </div>
+          </details>
+        </div>
+
         <div class="quick-jumps" aria-label="Быстрые разделы">
           <button type="button" class="jump-pill" id="jump-arena">⚔ Арена 120 задач</button>
           <button type="button" class="jump-pill" id="jump-sprint">🔥 Спринт 14 дней</button>
@@ -73,6 +103,38 @@
             </div>
             <h2 class="level-title" id="lesson-title"></h2>
             <div class="story-bubble" id="lesson-story"></div>
+
+            <div class="theory-mode-bar" id="theory-mode-bar">
+              <button type="button" class="filter-chip is-active" data-tmode="all">📚 Видео + Конспект</button>
+              <button type="button" class="filter-chip" data-tmode="video">🎬 Видео-урок</button>
+              <button type="button" class="filter-chip" data-tmode="text">📝 Письменно</button>
+            </div>
+
+            <div class="video-player" id="video-player" hidden>
+              <div class="video-head">
+                <strong id="video-title" style="font-size:13.5px; color:#ffd18c;">🎬 Видео-разбор</strong>
+                <span class="badge" id="video-scene-badge">1 / 4</span>
+              </div>
+              <div class="video-stage">
+                <div class="video-scene-title" id="video-scene-title"></div>
+                <div class="video-mem-grid" id="video-mem-grid"></div>
+                <div class="tracer-code" id="video-code"></div>
+                <div class="tracer-out" id="video-term" hidden></div>
+                <div class="video-mistake-grid" id="video-mistake" hidden></div>
+              </div>
+              <div class="video-subtitles" id="video-subtitles"></div>
+              <div class="video-timeline" id="video-timeline">
+                <div class="video-timeline-fill" id="video-timeline-fill" style="width:0%"></div>
+              </div>
+              <div class="video-controls">
+                <button type="button" class="chip-btn" id="btn-vid-prev">⏮</button>
+                <button type="button" class="chip-btn accent" id="btn-vid-play">▶ Смотреть</button>
+                <button type="button" class="chip-btn" id="btn-vid-next">⏭</button>
+                <button type="button" class="chip-btn" id="btn-vid-speed">1x</button>
+                <button type="button" class="chip-btn" id="btn-vid-voice" title="Голосовая озвучка диктора">🔊 Голос: Выкл</button>
+              </div>
+            </div>
+
             <div id="theory-blocks"></div>
 
             <div class="tracer-box" id="tracer-box" hidden>
@@ -237,12 +299,20 @@
             <p class="muted" style="margin:6px 0 10px;">
               Настроен вести тебя наводящими вопросами, если ты тупишь, а не сразу спойлерить ответ! Работает по ключу Gemini или через кнопку Google Gemini.
             </p>
-            <label for="mentor-key" class="muted" style="display:block; margin-bottom:4px;">Google AI Studio API-ключ (опционально):</label>
+            <label for="mentor-key" class="muted" style="display:block; margin-bottom:4px;">Бесплатный Google AI Studio API-ключ (для чата прямо в приложении):</label>
             <input type="password" id="mentor-key" class="text-input" placeholder="AIza...">
+            <label style="display:flex; align-items:center; gap:8px; margin-top:8px; font-size:12.5px; color:#cbd3e6;">
+              <input type="checkbox" id="opt-sync-apikey" checked> ☁ Синхронизировать мой API-ключ между ПК и телефоном через Google
+            </label>
             <div class="btn-row" style="margin-top:8px;">
+              <button type="button" class="btn-primary" id="btn-get-ai-key">🔑 Получить ключ бесплатно</button>
+              <button type="button" class="btn-secondary" id="btn-test-ai-key">✓ Проверить ключ</button>
+            </div>
+            <div class="btn-row" style="margin-top:6px;">
               <button type="button" class="btn-secondary" id="btn-open-gemini-web" style="flex:1;">Открыть Gemini (без ключа)</button>
               <button type="button" class="btn-secondary" id="btn-copy-prompt">Копировать задачу+код</button>
             </div>
+            <p class="muted" id="ai-key-feedback" style="margin-top:6px;" hidden></p>
           </div>
 
           <div class="card">

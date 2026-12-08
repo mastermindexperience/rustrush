@@ -16,13 +16,46 @@
   const hasPcBridge = () => typeof window.pcBridgeCall === 'function';
   const hasBridge = () => hasAndroidBridge() || hasPcBridge();
 
+  let androidAsyncSeq = 1;
+  const androidAsyncPending = new Map();
+  window.__androidAsyncResolve = function (reqId, jsonStr) {
+    const cb = androidAsyncPending.get(reqId);
+    if (!cb) return;
+    androidAsyncPending.delete(reqId);
+    try {
+      cb(JSON.parse(jsonStr));
+    } catch (_) {
+      cb({ ok: false, message: 'Ошибка ответа Android' });
+    }
+  };
+
   async function callBridge(method, ...args) {
     if (hasPcBridge()) {
       const res = await window.pcBridgeCall(method, ...args);
       return res;
     }
-    if (hasAndroidBridge() && typeof window.RustBridge[method] === 'function') {
-      return window.RustBridge[method](...args);
+    if (hasAndroidBridge()) {
+      const asyncMap = {
+        googleSignIn: 'googleSignInAsync',
+        googlePullProgress: 'googlePullProgressAsync',
+        googlePushProgress: 'googlePushProgressAsync',
+        testAiKey: 'testAiKeyAsync'
+      };
+      const asyncFn = asyncMap[method];
+      if (asyncFn && typeof window.RustBridge[asyncFn] === 'function') {
+        return new Promise(resolve => {
+          const id = androidAsyncSeq++;
+          androidAsyncPending.set(id, resolve);
+          window.RustBridge[asyncFn](id, ...args);
+        });
+      }
+      if (typeof window.RustBridge[method] === 'function') {
+        const raw = window.RustBridge[method](...args);
+        if (typeof raw === 'string' && (method === 'googleGetStatus' || method === 'googleSignOut')) {
+          try { return JSON.parse(raw); } catch (_) {}
+        }
+        return raw;
+      }
     }
     return null;
   }
@@ -37,7 +70,9 @@
 
   function loadProgress() {
     try {
-      const raw = hasBridge() ? window.RustBridge.loadProgress() : localStorage.getItem('rustrush_prog');
+      const raw = hasAndroidBridge()
+        ? window.RustBridge.loadProgress()
+        : localStorage.getItem('rustrush_prog');
       const p = raw ? JSON.parse(raw) : {};
       return {
         xp: Number(p.xp) || 0,
@@ -54,15 +89,18 @@
         notifyHour: Number.isInteger(p.notifyHour) ? p.notifyHour : 19,
         notifyMin: Number.isInteger(p.notifyMin) ? p.notifyMin : 0,
         apiKey: typeof p.apiKey === 'string' ? p.apiKey : '',
+        syncApiKey: p.syncApiKey !== false,
+        savedAtMs: Number(p.savedAtMs) || Date.now(),
         chat: Array.isArray(p.chat) ? p.chat : [
-          { role: 'bot', text: 'Привет! Теперь у тебя есть 120 задач в Арене и 14-дневный Спринт с напоминаниями. Если тупишь — жми «💡 Наводка» или «✦ Натолкни», буду подсказывать потихоньку!' }
+          { role: 'bot', text: 'Привет! Теперь у тебя есть видео-разборы, 120 задач в Арене, 14-дневный Спринт и облачная синхронизация через Google! Если тупишь — жми «💡 Наводка» или «✦ Натолкни».' }
         ]
       };
     } catch (_) {
       return {
         xp: 0, done: [], arenaDone: [], levelId: 0, taskIdx: 0, arenaId: 'rc_001',
         sprintStartMs: Date.now(), dailyCounts: {}, streak: 1, lastActiveDate: todayStr(),
-        notifyEnabled: false, notifyHour: 19, notifyMin: 0, apiKey: '', chat: []
+        notifyEnabled: false, notifyHour: 19, notifyMin: 0, apiKey: '', syncApiKey: true,
+        savedAtMs: Date.now(), chat: []
       };
     }
   }
@@ -72,16 +110,30 @@
   let lastArenaErr = '';
   let tracerTimer = null;
   let tracerStepIdx = 0;
+  let videoTimer = null;
+  let videoSceneIdx = 0;
+  let videoSpeed = 1;
+  let videoVoiceOn = false;
+  let theoryMode = 'all';
   let arenaHintLevel = 0;
   let arenaDiffFilter = 'Все';
   let arenaTagFilter = 'Все';
+  let googleState = { signedIn: false, email: '', name: '', clientId: '', hasClientSecret: false, lastSyncMs: 0 };
+  let autoSyncTimer = null;
 
-  function saveProgress() {
+  function saveProgress(skipCloud = false) {
+    prog.savedAtMs = Date.now();
     const raw = JSON.stringify(prog);
     try {
+      localStorage.setItem('rustrush_prog', raw);
       if (hasBridge()) callBridge('saveProgress', raw);
-      else localStorage.setItem('rustrush_prog', raw);
     } catch (_) {}
+    if (!skipCloud && googleState.signedIn) {
+      clearTimeout(autoSyncTimer);
+      autoSyncTimer = setTimeout(() => {
+        syncWithGoogleAccount(true);
+      }, 3000);
+    }
   }
 
   function recordDailySolve() {
@@ -127,6 +179,18 @@
   let tabs = [];
   let panels = [];
 
+  function stopVideoPlay() {
+    if (videoTimer) {
+      clearTimeout(videoTimer);
+      videoTimer = null;
+    }
+    try {
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+    } catch (_) {}
+    const btn = document.getElementById('btn-vid-play');
+    if (btn) btn.textContent = '▶ Смотреть';
+  }
+
   function stopTracerPlay() {
     if (tracerTimer) {
       clearInterval(tracerTimer);
@@ -137,7 +201,10 @@
   }
 
   function selectTab(tabId) {
-    if (tabId !== 'tab-lesson') stopTracerPlay();
+    if (tabId !== 'tab-lesson') {
+      stopTracerPlay();
+      stopVideoPlay();
+    }
     tabs.forEach(t => t.setAttribute('aria-selected', String(t.id === tabId)));
     const activeTab = tabs.find(t => t.id === tabId);
     const targetPanel = activeTab ? activeTab.dataset.tab : 'panel-map';
@@ -252,7 +319,10 @@
   }
 
   function setSubView(mode) {
-    if (mode !== 'theory') stopTracerPlay();
+    if (mode !== 'theory') {
+      stopTracerPlay();
+      stopVideoPlay();
+    }
     document.getElementById('sub-btn-theory').classList.toggle('is-active', mode === 'theory');
     document.getElementById('sub-btn-task').classList.toggle('is-active', mode === 'task');
     document.getElementById('view-theory').hidden = mode !== 'theory';
@@ -346,6 +416,192 @@
     tracerTimer = setInterval(() => renderTracerStep(trace, tracerStepIdx + 1), 1700);
   });
 
+  function applyTheoryMode() {
+    const vp = document.getElementById('video-player');
+    const tb = document.getElementById('theory-blocks');
+    const tr = document.getElementById('tracer-box');
+    const tc = document.getElementById('theory-cards');
+    const lvl = getCurrentLevel();
+    if (vp) vp.hidden = (theoryMode === 'text') || !lvl.video;
+    if (tb) tb.hidden = (theoryMode === 'video');
+    if (tc) tc.hidden = (theoryMode === 'video');
+    if (tr) tr.hidden = (theoryMode === 'video') || !lvl.trace;
+    if (theoryMode === 'text') stopVideoPlay();
+    document.querySelectorAll('#theory-mode-bar [data-tmode]').forEach(btn => {
+      btn.classList.toggle('is-active', btn.dataset.tmode === theoryMode);
+    });
+  }
+
+  document.getElementById('theory-mode-bar').addEventListener('click', e => {
+    const btn = e.target.closest('[data-tmode]');
+    if (!btn) return;
+    theoryMode = btn.dataset.tmode;
+    applyTheoryMode();
+  });
+
+  function speakNarration(text) {
+    if (!videoVoiceOn || !window.speechSynthesis) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utt = new SpeechSynthesisUtterance(text);
+      utt.lang = 'ru-RU';
+      utt.rate = videoSpeed;
+      window.speechSynthesis.speak(utt);
+    } catch (_) {}
+  }
+
+  function renderVideoScene(lvl, idx) {
+    const vid = lvl.video;
+    if (!vid || !vid.scenes.length) return;
+    const total = vid.scenes.length;
+    videoSceneIdx = ((idx % total) + total) % total;
+    const sc = vid.scenes[videoSceneIdx];
+
+    document.getElementById('video-title').textContent = `${vid.title} (${vid.duration || '01:20'})`;
+    document.getElementById('video-scene-badge').textContent = `${sc.badge || 'Сцена'} • ${videoSceneIdx + 1}/${total}`;
+    document.getElementById('video-scene-title').textContent = sc.title;
+    document.getElementById('video-subtitles').textContent = sc.narration;
+
+    const memGrid = document.getElementById('video-mem-grid');
+    memGrid.innerHTML = '';
+    if (Array.isArray(sc.memory) && sc.memory.length) {
+      memGrid.hidden = false;
+      sc.memory.forEach(m => {
+        const box = document.createElement('div');
+        box.className = `video-mem-box kind-${m.kind || 'stack'}`;
+        box.innerHTML = `
+          <div class="video-mem-label">${m.label}</div>
+          <div class="video-mem-val">${m.value}</div>
+          <div class="video-mem-note">${m.note || ''}</div>
+        `;
+        memGrid.appendChild(box);
+      });
+    } else {
+      memGrid.hidden = true;
+    }
+
+    const codeWrap = document.getElementById('video-code');
+    codeWrap.innerHTML = '';
+    (sc.codeLines || []).forEach((line, i) => {
+      const row = document.createElement('div');
+      row.className = `tracer-line ${i === sc.activeLine ? 'is-active' : ''}`;
+      row.textContent = `${String(i + 1).padStart(2, ' ')} | ${line}`;
+      codeWrap.appendChild(row);
+    });
+
+    const term = document.getElementById('video-term');
+    if (sc.terminal) {
+      term.hidden = false;
+      term.textContent = `> Терминал: ${sc.terminal}`;
+    } else {
+      term.hidden = true;
+    }
+
+    const mis = document.getElementById('video-mistake');
+    if (sc.mistakeBox) {
+      mis.hidden = false;
+      mis.innerHTML = `
+        <div class="video-mistake-bad">${sc.mistakeBox.bad}</div>
+        <div class="video-mistake-good">${sc.mistakeBox.good}</div>
+        <div class="muted" style="font-size:12px;">💡 ${sc.mistakeBox.why}</div>
+      `;
+    } else {
+      mis.hidden = true;
+      mis.innerHTML = '';
+    }
+
+    const pct = Math.round(((videoSceneIdx + 1) / total) * 100);
+    document.getElementById('video-timeline-fill').style.width = `${pct}%`;
+  }
+
+  function renderVideoLesson(lvl) {
+    stopVideoPlay();
+    const vp = document.getElementById('video-player');
+    if (!lvl.video) {
+      vp.hidden = true;
+      return;
+    }
+    vp.hidden = (theoryMode === 'text');
+    renderVideoScene(lvl, 0);
+  }
+
+  function scheduleNextVideoScene() {
+    if (!videoTimer) return;
+    const lvl = getCurrentLevel();
+    const vid = lvl.video;
+    if (!vid || !vid.scenes.length) {
+      stopVideoPlay();
+      return;
+    }
+    const sc = vid.scenes[videoSceneIdx];
+    const baseMs = Math.max(4200, Math.min(9000, (sc.narration || '').length * 48));
+    videoTimer = setTimeout(() => {
+      if (videoSceneIdx + 1 >= vid.scenes.length) {
+        stopVideoPlay();
+        return;
+      }
+      renderVideoScene(lvl, videoSceneIdx + 1);
+      speakNarration(vid.scenes[videoSceneIdx].narration);
+      scheduleNextVideoScene();
+    }, Math.round(baseMs / videoSpeed));
+  }
+
+  document.getElementById('btn-vid-play').addEventListener('click', () => {
+    const lvl = getCurrentLevel();
+    if (!lvl.video) return;
+    const btn = document.getElementById('btn-vid-play');
+    if (videoTimer) {
+      stopVideoPlay();
+      return;
+    }
+    if (videoSceneIdx >= lvl.video.scenes.length - 1) {
+      renderVideoScene(lvl, 0);
+    }
+    btn.textContent = '⏸ Пауза';
+    videoTimer = 1;
+    speakNarration(lvl.video.scenes[videoSceneIdx].narration);
+    scheduleNextVideoScene();
+  });
+
+  document.getElementById('btn-vid-prev').addEventListener('click', () => {
+    stopVideoPlay();
+    renderVideoScene(getCurrentLevel(), videoSceneIdx - 1);
+  });
+
+  document.getElementById('btn-vid-next').addEventListener('click', () => {
+    stopVideoPlay();
+    renderVideoScene(getCurrentLevel(), videoSceneIdx + 1);
+  });
+
+  document.getElementById('btn-vid-speed').addEventListener('click', () => {
+    const speeds = [1, 1.25, 1.5];
+    videoSpeed = speeds[(speeds.indexOf(videoSpeed) + 1) % speeds.length];
+    document.getElementById('btn-vid-speed').textContent = `${videoSpeed}x`;
+  });
+
+  document.getElementById('btn-vid-voice').addEventListener('click', () => {
+    videoVoiceOn = !videoVoiceOn;
+    const btn = document.getElementById('btn-vid-voice');
+    btn.textContent = videoVoiceOn ? '🔊 Голос: Вкл' : '🔊 Голос: Выкл';
+    btn.classList.toggle('is-active', videoVoiceOn);
+    if (!videoVoiceOn && window.speechSynthesis) {
+      try { window.speechSynthesis.cancel(); } catch (_) {}
+    } else if (videoVoiceOn) {
+      const sc = getCurrentLevel().video?.scenes[videoSceneIdx];
+      if (sc) speakNarration(sc.narration);
+    }
+  });
+
+  document.getElementById('video-timeline').addEventListener('click', e => {
+    const lvl = getCurrentLevel();
+    if (!lvl.video || !lvl.video.scenes.length) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width));
+    const idx = Math.floor(ratio * lvl.video.scenes.length);
+    stopVideoPlay();
+    renderVideoScene(lvl, idx);
+  });
+
   function renderLesson() {
     const lvl = getCurrentLevel();
     const task = getCurrentTask();
@@ -353,6 +609,8 @@
     document.getElementById('lesson-subtitle').textContent = lvl.subtitle;
     document.getElementById('lesson-title').textContent = lvl.title;
     document.getElementById('lesson-story').textContent = lvl.story;
+
+    renderVideoLesson(lvl);
 
     const tb = document.getElementById('theory-blocks');
     tb.innerHTML = '';
@@ -365,6 +623,7 @@
     });
 
     renderTracer(lvl);
+    applyTheoryMode();
 
     const tc = document.getElementById('theory-cards');
     tc.innerHTML = '';
@@ -551,6 +810,10 @@
     renderArenaList();
   }
 
+  function formatInlineCode(str) {
+    return String(str || '').replace(/`([^`]+)`/g, '<code>$1</code>');
+  }
+
   function openArenaProblem(id) {
     prog.arenaId = id;
     saveProgress();
@@ -567,7 +830,7 @@
 
     document.getElementById('arena-solve-title').textContent = `#${p.num}. ${p.title}`;
     document.getElementById('arena-solve-tag').textContent = `Категория: ${p.tag}`;
-    document.getElementById('arena-solve-prompt').innerHTML = p.prompt;
+    document.getElementById('arena-solve-prompt').innerHTML = formatInlineCode(p.prompt);
     document.getElementById('arena-solve-example').textContent = `Пример: ${p.example}`;
     document.getElementById('arena-editor').value = p.starter;
     document.getElementById('arena-hints-box').innerHTML = '';
@@ -662,7 +925,7 @@
     const box = document.getElementById('arena-hints-box');
     const card = document.createElement('div');
     card.className = 'hint-card';
-    card.textContent = `💡 Наводка ${arenaHintLevel + 1}: ${p.hints[arenaHintLevel]}`;
+    card.innerHTML = `💡 Наводка ${arenaHintLevel + 1}: ${formatInlineCode(p.hints[arenaHintLevel])}`;
     box.appendChild(card);
     arenaHintLevel += 1;
     const btn = document.getElementById('btn-arena-hint');
@@ -783,7 +1046,7 @@
 
   document.getElementById('btn-notify-perm').addEventListener('click', () => {
     const fb = document.getElementById('notify-feedback');
-    if (hasBridge() && typeof window.RustBridge.hasNotificationPermission === 'function') {
+    if (hasAndroidBridge() && typeof window.RustBridge.hasNotificationPermission === 'function') {
       if (window.RustBridge.hasNotificationPermission()) {
         fb.textContent = 'Разрешение на уведомления уже выдано ✅';
       } else {
@@ -808,7 +1071,7 @@
     saveProgress();
 
     const fb = document.getElementById('notify-feedback');
-    if (hasBridge() && typeof window.RustBridge.configureDailyReminder === 'function') {
+    if (hasAndroidBridge() && typeof window.RustBridge.configureDailyReminder === 'function') {
       if (enabled && !window.RustBridge.hasNotificationPermission()) {
         window.RustBridge.requestNotificationPermission();
       }
@@ -900,7 +1163,7 @@
       line.textContent = 'Проверяю GitHub Releases (mastermindexperience/rustrush)…';
     }
     if (!hasBridge()) {
-      if (!silent) line.textContent = 'Установлена версия v3.4.0';
+      if (!silent) line.textContent = 'Установлена версия v3.5.0';
       return;
     }
     try {
@@ -980,7 +1243,9 @@
       try {
         const parsed = JSON.parse(String(reader.result || '{}'));
         if (parsed && typeof parsed === 'object') {
-          prog = { ...prog, ...parsed };
+          prog = mergeProgress(prog, parsed);
+          mentorKeyInput.value = prog.apiKey || '';
+          if (syncApiKeyChk) syncApiKeyChk.checked = prog.syncApiKey !== false;
           saveProgress();
           renderMap();
           renderLesson();
@@ -997,14 +1262,266 @@
     progFileInput.value = '';
   });
 
+  // === GOOGLE ACCOUNT CLOUD SYNC (DRIVE APPDATA) ===
+  function computeEarnedXp(doneIds, arenaDoneIds) {
+    let xp = 0;
+    LEVELS.forEach(lvl => lvl.tasks.forEach(t => { if (doneIds.includes(t.id)) xp += t.xp; }));
+    PROBLEMS.forEach(p => {
+      if (arenaDoneIds.includes(p.id)) {
+        xp += p.diff === 'Hard' ? 120 : (p.diff === 'Medium' ? 75 : 45);
+      }
+    });
+    return xp;
+  }
+
+  function mergeProgress(local, remote) {
+    if (!remote || typeof remote !== 'object') return local;
+    const lDone = Array.isArray(local.done) ? local.done : [];
+    const rDone = Array.isArray(remote.done) ? remote.done : [];
+    const mergedDone = Array.from(new Set([...lDone, ...rDone]));
+
+    const lArena = Array.isArray(local.arenaDone) ? local.arenaDone : [];
+    const rArena = Array.isArray(remote.arenaDone) ? remote.arenaDone : [];
+    const mergedArena = Array.from(new Set([...lArena, ...rArena]));
+
+    const mergedXp = Math.max(
+      Number(local.xp) || 0,
+      Number(remote.xp) || 0,
+      computeEarnedXp(mergedDone, mergedArena)
+    );
+
+    const mergedDaily = { ...(remote.dailyCounts || {}), ...(local.dailyCounts || {}) };
+    Object.keys(mergedDaily).forEach(k => {
+      mergedDaily[k] = Math.max(
+        Number(local.dailyCounts?.[k]) || 0,
+        Number(remote.dailyCounts?.[k]) || 0
+      );
+    });
+
+    const lDate = local.lastActiveDate || '';
+    const rDate = remote.lastActiveDate || '';
+    let lastDate = lDate >= rDate ? lDate : rDate;
+    let streak = Number(local.streak) || 1;
+    if (rDate > lDate) streak = Number(remote.streak) || 1;
+    else if (rDate === lDate) streak = Math.max(Number(local.streak) || 1, Number(remote.streak) || 1);
+
+    const rNewer = (Number(remote.savedAtMs) || 0) > (Number(local.savedAtMs) || 0);
+    const newer = rNewer ? remote : local;
+    const older = rNewer ? local : remote;
+
+    let apiKey = local.apiKey || '';
+    if (local.syncApiKey !== false && remote.syncApiKey !== false) {
+      apiKey = (newer.apiKey && newer.apiKey.trim()) ? newer.apiKey : (older.apiKey || '');
+    }
+
+    return {
+      ...local,
+      xp: mergedXp,
+      done: mergedDone,
+      arenaDone: mergedArena,
+      dailyCounts: mergedDaily,
+      sprintStartMs: Math.min(
+        Number(local.sprintStartMs) || Date.now(),
+        Number(remote.sprintStartMs) || Date.now()
+      ),
+      streak,
+      lastActiveDate: lastDate || todayStr(),
+      levelId: Number.isInteger(newer.levelId) ? newer.levelId : local.levelId,
+      taskIdx: Number.isInteger(newer.taskIdx) ? newer.taskIdx : local.taskIdx,
+      arenaId: typeof newer.arenaId === 'string' ? newer.arenaId : local.arenaId,
+      notifyEnabled: typeof newer.notifyEnabled === 'boolean' ? newer.notifyEnabled : local.notifyEnabled,
+      notifyHour: Number.isInteger(newer.notifyHour) ? newer.notifyHour : local.notifyHour,
+      notifyMin: Number.isInteger(newer.notifyMin) ? newer.notifyMin : local.notifyMin,
+      apiKey,
+      chat: (Array.isArray(newer.chat) && newer.chat.length) ? newer.chat : local.chat,
+      savedAtMs: Math.max(Number(local.savedAtMs) || 0, Number(remote.savedAtMs) || 0, Date.now())
+    };
+  }
+
+  function renderGoogleSyncUi(customMsg = '') {
+    const badge = document.getElementById('gsync-badge');
+    const status = document.getElementById('gsync-status');
+    const btnLogin = document.getElementById('btn-gsync-login');
+    const btnNow = document.getElementById('btn-gsync-now');
+    const btnLogout = document.getElementById('btn-gsync-logout');
+    const cidInput = document.getElementById('gsync-client-id');
+    const details = document.getElementById('gsync-setup-details');
+    if (!badge || !status) return;
+
+    if (googleState.clientId && cidInput && !cidInput.value) {
+      cidInput.value = googleState.clientId;
+    }
+
+    if (googleState.signedIn) {
+      badge.textContent = googleState.email ? `✅ ${googleState.email}` : '✅ Подключён';
+      badge.className = 'badge diff-Easy';
+      btnLogin.hidden = true;
+      btnNow.hidden = false;
+      btnLogout.hidden = false;
+      if (details) details.open = false;
+      const syncTime = googleState.lastSyncMs
+        ? new Date(googleState.lastSyncMs).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+        : 'ещё не синхронизировано';
+      status.textContent = customMsg || `Аккаунт: ${googleState.name || googleState.email || 'Google'}. Последняя синхронизация: ${syncTime}.`;
+    } else {
+      badge.textContent = 'Не подключён';
+      badge.className = 'badge';
+      btnLogin.hidden = false;
+      btnNow.hidden = true;
+      btnLogout.hidden = true;
+      status.textContent = customMsg || 'Войди через один Google-аккаунт на ПК и телефоне — XP, пройденные уроки, 120 задач и спринт будут общими.';
+    }
+  }
+
+  async function refreshGoogleSyncStatus() {
+    if (!hasBridge()) return;
+    try {
+      const st = await callBridge('googleGetStatus');
+      if (st && st.ok) {
+        googleState = { ...googleState, ...st };
+        renderGoogleSyncUi();
+      }
+    } catch (_) {}
+  }
+
+  async function syncWithGoogleAccount(silent = false) {
+    if (!hasBridge() || !googleState.signedIn) return;
+    const status = document.getElementById('gsync-status');
+    if (!silent && status) status.textContent = '⏳ Синхронизирую прогресс с Google Drive…';
+    try {
+      const pull = await callBridge('googlePullProgress');
+      if (!pull || !pull.ok) {
+        if (!silent) renderGoogleSyncUi(`⚠ ${pull?.message || 'Не удалось скачать прогресс'}`);
+        return;
+      }
+      if (pull.found && pull.dataJson) {
+        const remote = JSON.parse(pull.dataJson);
+        prog = mergeProgress(prog, remote);
+        saveProgress(true);
+        mentorKeyInput.value = prog.apiKey || '';
+        renderMap();
+        renderLesson();
+        renderArenaList();
+        renderSprint();
+        renderChat();
+      }
+      const push = await callBridge('googlePushProgress', JSON.stringify(prog));
+      if (push && push.ok) {
+        googleState.lastSyncMs = push.lastSyncMs || Date.now();
+        renderGoogleSyncUi(silent ? '' : `✅ Синхронизировано (${prog.done.length} уроков, ${prog.arenaDone.length} задач, ${prog.xp} XP)!`);
+      } else if (!silent) {
+        renderGoogleSyncUi(`⚠ ${push?.message || 'Ошибка отправки в Google Drive'}`);
+      }
+    } catch (e) {
+      if (!silent) renderGoogleSyncUi('⚠ Ошибка синхронизации с Google');
+    }
+  }
+
+  document.getElementById('btn-gsync-login').addEventListener('click', async () => {
+    if (!hasBridge()) {
+      renderGoogleSyncUi('Доступно в Android / ПК приложении RustRush.');
+      return;
+    }
+    const cid = document.getElementById('gsync-client-id').value.trim();
+    const csec = document.getElementById('gsync-client-secret').value.trim();
+    if (!cid && !googleState.clientId) {
+      document.getElementById('gsync-setup-details').open = true;
+      renderGoogleSyncUi('Сначала раскрой «Настройка Google OAuth» ниже и вставь Client ID + Secret.');
+      return;
+    }
+    renderGoogleSyncUi('🌐 Открываю браузер для входа в Google-аккаунт (ожидаю подтверждение)…');
+    const res = await callBridge('googleSignIn', cid, csec);
+    if (res && res.ok) {
+      await refreshGoogleSyncStatus();
+      await syncWithGoogleAccount(false);
+    } else {
+      renderGoogleSyncUi(`❌ ${res?.message || 'Не удалось войти через Google'}`);
+    }
+  });
+
+  document.getElementById('btn-gsync-now').addEventListener('click', () => syncWithGoogleAccount(false));
+
+  document.getElementById('btn-gsync-logout').addEventListener('click', async () => {
+    await callBridge('googleSignOut');
+    googleState.signedIn = false;
+    googleState.email = '';
+    googleState.name = '';
+    renderGoogleSyncUi('Вышли из Google-аккаунта. Локальный прогресс сохранён.');
+  });
+
+  document.getElementById('btn-gsync-copy-cfg').addEventListener('click', () => {
+    const cid = document.getElementById('gsync-client-id').value.trim() || googleState.clientId || '';
+    const csec = document.getElementById('gsync-client-secret').value.trim();
+    if (!cid) {
+      renderGoogleSyncUi('Сначала введи OAuth Client ID.');
+      return;
+    }
+    const payload = JSON.stringify({ rrGAuth: { clientId: cid, clientSecret: csec } });
+    if (hasAndroidBridge()) window.RustBridge.copyText(payload);
+    else if (navigator.clipboard) navigator.clipboard.writeText(payload).catch(() => {});
+    renderGoogleSyncUi('📋 Конфиг OAuth скопирован! На втором устройстве нажми «📥 Вставить конфиг».');
+  });
+
+  document.getElementById('btn-gsync-paste-cfg').addEventListener('click', async () => {
+    let raw = '';
+    try {
+      if (navigator.clipboard && navigator.clipboard.readText) raw = await navigator.clipboard.readText();
+    } catch (_) {}
+    if (!raw) raw = window.prompt('Вставь скопированный JSON конфига OAuth:') || '';
+    try {
+      const parsed = JSON.parse(raw.trim());
+      const cfg = parsed.rrGAuth || parsed;
+      if (cfg.clientId) {
+        document.getElementById('gsync-client-id').value = cfg.clientId;
+        if (cfg.clientSecret) document.getElementById('gsync-client-secret').value = cfg.clientSecret;
+        renderGoogleSyncUi('✅ Конфиг OAuth подставлен! Нажми «🔵 Войти через Google».');
+      }
+    } catch (_) {
+      renderGoogleSyncUi('❌ Неверный формат конфига.');
+    }
+  });
+
   const mentorKeyInput = document.getElementById('mentor-key');
+  const syncApiKeyChk = document.getElementById('opt-sync-apikey');
+  const aiKeyFb = document.getElementById('ai-key-feedback');
   const mentorLog = document.getElementById('mentor-chat-log');
   const mentorInput = document.getElementById('mentor-input');
   mentorKeyInput.value = prog.apiKey || '';
+  if (syncApiKeyChk) syncApiKeyChk.checked = prog.syncApiKey !== false;
 
   mentorKeyInput.addEventListener('change', () => {
     prog.apiKey = mentorKeyInput.value.trim();
     saveProgress();
+  });
+
+  if (syncApiKeyChk) {
+    syncApiKeyChk.addEventListener('change', () => {
+      prog.syncApiKey = syncApiKeyChk.checked;
+      saveProgress();
+    });
+  }
+
+  document.getElementById('btn-get-ai-key').addEventListener('click', () => {
+    const url = 'https://aistudio.google.com/apikey';
+    if (hasBridge()) callBridge('openExternalUrl', url);
+    else window.open(url, '_blank');
+    if (aiKeyFb) {
+      aiKeyFb.hidden = false;
+      aiKeyFb.style.color = '#a6d4ff';
+      aiKeyFb.textContent = 'Открыл Google AI Studio: нажми «Create API key», скопируй AIza... и вставь в поле выше (это бесплатно!).';
+    }
+  });
+
+  document.getElementById('btn-test-ai-key').addEventListener('click', async () => {
+    prog.apiKey = mentorKeyInput.value.trim();
+    saveProgress();
+    if (!aiKeyFb) return;
+    aiKeyFb.hidden = false;
+    aiKeyFb.style.color = '#ffd18c';
+    aiKeyFb.textContent = '⏳ Проверяю бесплатный Gemini API-ключ…';
+    const res = await callBridge('testAiKey', prog.apiKey);
+    aiKeyFb.style.color = (res && res.ok) ? '#8ef5a7' : '#ffb0aa';
+    aiKeyFb.textContent = (res && res.message) ? res.message : 'Нет ответа от сервера';
   });
 
   function renderChat() {
@@ -1106,11 +1623,13 @@
   renderChat();
 
   if (window.__pcInitialProgressPromise) {
-    window.__pcInitialProgressPromise.then(raw => {
+    window.__pcInitialProgressPromise.then(async raw => {
       try {
         const parsed = raw ? JSON.parse(raw) : null;
         if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
           prog = { ...prog, ...parsed };
+          mentorKeyInput.value = prog.apiKey || '';
+          if (syncApiKeyChk) syncApiKeyChk.checked = prog.syncApiKey !== false;
           renderMap();
           renderLesson();
           renderArenaList();
@@ -1118,6 +1637,12 @@
           renderChat();
         }
       } catch (_) {}
+      await refreshGoogleSyncStatus();
+      if (googleState.signedIn) syncWithGoogleAccount(true);
+    });
+  } else {
+    refreshGoogleSyncStatus().then(() => {
+      if (googleState.signedIn) syncWithGoogleAccount(true);
     });
   }
 

@@ -1,13 +1,17 @@
 #![windows_subsystem = "windows"]
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::hash_map::RandomState;
 use std::env;
 use std::fs;
-use std::io::{BufRead, BufReader, Read};
+use std::hash::{BuildHasher, Hasher};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::{Icon, WindowBuilder};
@@ -449,7 +453,7 @@ fn ask_ai_mentor(api_key: &str, context: &str, question: &str) -> Value {
     if key.is_empty() {
         return json!({
             "ok": false,
-            "message": "Вставь бесплатный API-ключ Google AI Studio или нажми «Открыть Gemini»."
+            "message": "Вставь бесплатный API-ключ Google AI Studio (aistudio.google.com/apikey) или нажми «Открыть Gemini»."
         });
     }
     let prompt = format!(
@@ -458,7 +462,8 @@ fn ask_ai_mentor(api_key: &str, context: &str, question: &str) -> Value {
          Контекст:\n{context}\n\nВопрос:\n{question}"
     );
     let url = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={key}"
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={}",
+        url_encode(key)
     );
     let body = json!({
         "contents": [{ "parts": [{ "text": prompt }] }]
@@ -478,7 +483,545 @@ fn ask_ai_mentor(api_key: &str, context: &str, question: &str) -> Value {
             }
             Err(e) => json!({ "ok": false, "message": format!("Ошибка JSON: {e}") }),
         },
+        Err(ureq::Error::Status(code, resp)) => {
+            let err_body = resp.into_string().unwrap_or_default();
+            let detail = serde_json::from_str::<Value>(&err_body)
+                .ok()
+                .and_then(|v| v["error"]["message"].as_str().map(|s| s.to_string()))
+                .unwrap_or_else(|| format!("HTTP {code}"));
+            json!({ "ok": false, "message": format!("Ошибка Gemini ({code}): {detail}") })
+        }
         Err(e) => json!({ "ok": false, "message": format!("Ошибка Gemini API: {e}") }),
+    }
+}
+
+fn test_ai_key(api_key: &str) -> Value {
+    let key = api_key.trim();
+    if key.is_empty() {
+        return json!({ "ok": false, "message": "Ключ пустой. Получи бесплатный ключ на aistudio.google.com/apikey" });
+    }
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={}",
+        url_encode(key)
+    );
+    let body = json!({ "contents": [{ "parts": [{ "text": "Ответь одним словом: OK" }] }] });
+    match http_agent().post(&url).set("Content-Type", "application/json").send_json(body) {
+        Ok(_) => json!({ "ok": true, "message": "✅ Бесплатный Gemini API-ключ работает! ИИ-наставник готов." }),
+        Err(ureq::Error::Status(code, resp)) => {
+            let err_body = resp.into_string().unwrap_or_default();
+            let detail = serde_json::from_str::<Value>(&err_body)
+                .ok()
+                .and_then(|v| v["error"]["message"].as_str().map(|s| s.to_string()))
+                .unwrap_or_else(|| format!("HTTP {code}"));
+            json!({ "ok": false, "message": format!("❌ Ключ не подошёл ({code}): {detail}") })
+        }
+        Err(e) => json!({ "ok": false, "message": format!("❌ Ошибка сети: {e}") }),
+    }
+}
+
+// === GOOGLE ACCOUNT OAUTH2 (PKCE) & DRIVE APPDATA SYNC ===
+
+fn sha256(data: &[u8]) -> [u8; 32] {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+    let bit_len = (data.len() as u64) * 8;
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while (msg.len() % 64) != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+    let mut out = [0u8; 32];
+    for (i, word) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
+fn base64url_nopad(input: &[u8]) -> String {
+    const TBL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity((input.len() * 4 + 2) / 3);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TBL[((n >> 18) & 63) as usize] as char);
+        out.push(TBL[((n >> 12) & 63) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TBL[((n >> 6) & 63) as usize] as char);
+        }
+        if chunk.len() > 2 {
+            out.push(TBL[(n & 63) as usize] as char);
+        }
+    }
+    out
+}
+
+fn url_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+fn url_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn parse_query_params(query: &str) -> Vec<(String, String)> {
+    query
+        .split('&')
+        .filter(|p| !p.is_empty())
+        .map(|pair| {
+            let mut it = pair.splitn(2, '=');
+            let k = url_decode(it.next().unwrap_or(""));
+            let v = url_decode(it.next().unwrap_or(""));
+            (k, v)
+        })
+        .collect()
+}
+
+fn random_urlsafe_token(salt: u64) -> String {
+    let mut seed = Vec::with_capacity(48);
+    for i in 0..4u64 {
+        let mut h = RandomState::new().build_hasher();
+        h.write_u64(salt.wrapping_add(i));
+        h.write_u32(std::process::id());
+        seed.extend_from_slice(&h.finish().to_le_bytes());
+    }
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(1);
+    seed.extend_from_slice(&nanos.to_le_bytes());
+    base64url_nopad(&sha256(&seed))
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+#[derive(Default, Serialize, Deserialize, Clone)]
+#[serde(default)]
+struct GoogleAuthState {
+    client_id: String,
+    client_secret: String,
+    access_token: String,
+    refresh_token: String,
+    expires_at_ms: u64,
+    email: String,
+    name: String,
+    last_sync_ms: u64,
+}
+
+fn google_auth_path() -> PathBuf {
+    let base = env::var("APPDATA").unwrap_or_else(|_| env::temp_dir().to_string_lossy().into_owned());
+    let dir = Path::new(&base).join("RustRush");
+    let _ = fs::create_dir_all(&dir);
+    dir.join("google_auth.json")
+}
+
+fn load_google_auth() -> GoogleAuthState {
+    fs::read_to_string(google_auth_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_google_auth(st: &GoogleAuthState) {
+    if let Ok(raw) = serde_json::to_string_pretty(st) {
+        let _ = fs::write(google_auth_path(), raw);
+    }
+}
+
+fn google_get_status() -> Value {
+    let st = load_google_auth();
+    let signed_in = !st.access_token.is_empty() || !st.refresh_token.is_empty();
+    json!({
+        "ok": true,
+        "signedIn": signed_in,
+        "email": st.email,
+        "name": st.name,
+        "clientId": st.client_id,
+        "hasClientSecret": !st.client_secret.is_empty(),
+        "lastSyncMs": st.last_sync_ms
+    })
+}
+
+fn google_sign_out() -> Value {
+    let mut st = load_google_auth();
+    st.access_token.clear();
+    st.refresh_token.clear();
+    st.expires_at_ms = 0;
+    st.email.clear();
+    st.name.clear();
+    save_google_auth(&st);
+    json!({ "ok": true })
+}
+
+fn exchange_google_form(form_body: &str) -> Result<Value, String> {
+    match http_agent()
+        .post("https://oauth2.googleapis.com/token")
+        .set("Content-Type", "application/x-www-form-urlencoded")
+        .send_string(form_body)
+    {
+        Ok(resp) => resp.into_json::<Value>().map_err(|e| format!("JSON токена: {e}")),
+        Err(ureq::Error::Status(code, resp)) => {
+            let txt = resp.into_string().unwrap_or_default();
+            Err(format!("Google OAuth ({code}): {txt}"))
+        }
+        Err(e) => Err(format!("Ошибка сети OAuth: {e}")),
+    }
+}
+
+fn ensure_google_access_token() -> Result<GoogleAuthState, String> {
+    let mut st = load_google_auth();
+    if st.access_token.is_empty() && st.refresh_token.is_empty() {
+        return Err("Google-аккаунт не подключён.".into());
+    }
+    if !st.access_token.is_empty() && now_ms() + 60_000 < st.expires_at_ms {
+        return Ok(st);
+    }
+    if st.refresh_token.is_empty() {
+        return Err("Сессия истекла — войди через Google ещё раз.".into());
+    }
+    let mut form = format!(
+        "client_id={}&refresh_token={}&grant_type=refresh_token",
+        url_encode(&st.client_id),
+        url_encode(&st.refresh_token),
+    );
+    if !st.client_secret.trim().is_empty() {
+        form.push_str(&format!("&client_secret={}", url_encode(st.client_secret.trim())));
+    }
+    let v = exchange_google_form(&form)?;
+    let tok = v["access_token"].as_str().unwrap_or("").to_string();
+    if tok.is_empty() {
+        return Err("Не удалось обновить access_token Google.".into());
+    }
+    let exp = v["expires_in"].as_u64().unwrap_or(3600);
+    st.access_token = tok;
+    st.expires_at_ms = now_ms() + exp * 1000;
+    save_google_auth(&st);
+    Ok(st)
+}
+
+fn google_sign_in(client_id_raw: &str, client_secret_raw: &str) -> Value {
+    let mut st = load_google_auth();
+    let client_id = if client_id_raw.trim().is_empty() {
+        st.client_id.trim().to_string()
+    } else {
+        client_id_raw.trim().to_string()
+    };
+    let client_secret = if client_secret_raw.trim().is_empty() && client_id_raw.trim().is_empty() {
+        st.client_secret.trim().to_string()
+    } else {
+        client_secret_raw.trim().to_string()
+    };
+    if client_id.is_empty() {
+        return json!({
+            "ok": false,
+            "message": "Вставь Google OAuth Client ID (тип: Desktop app из Google Cloud Console)."
+        });
+    }
+
+    let listener = match TcpListener::bind("127.0.0.1:0") {
+        Ok(l) => l,
+        Err(e) => return json!({ "ok": false, "message": format!("Не удалось открыть локальный порт: {e}") }),
+    };
+    let port = match listener.local_addr() {
+        Ok(a) => a.port(),
+        Err(e) => return json!({ "ok": false, "message": format!("Ошибка порта: {e}") }),
+    };
+    let _ = listener.set_nonblocking(true);
+
+    let redirect_uri = format!("http://127.0.0.1:{port}");
+    let verifier = random_urlsafe_token(17);
+    let challenge = base64url_nopad(&sha256(verifier.as_bytes()));
+    let expected_state = random_urlsafe_token(91);
+    let scopes = "https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile";
+
+    let auth_url = format!(
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope={}&code_challenge={}&code_challenge_method=S256&access_type=offline&prompt=consent%20select_account&state={}",
+        url_encode(&client_id),
+        url_encode(&redirect_uri),
+        url_encode(scopes),
+        url_encode(&challenge),
+        url_encode(&expected_state),
+    );
+
+    let _ = no_win(Command::new("cmd")).args(["/c", "start", "", &auth_url]).spawn();
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(180);
+    let mut auth_code = String::new();
+    let mut auth_error = String::new();
+
+    while std::time::Instant::now() < deadline {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req_str = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req_str.lines().next().unwrap_or("");
+                let path = first_line.split_whitespace().nth(1).unwrap_or("/");
+                if let Some(q_idx) = path.find('?') {
+                    let params = parse_query_params(&path[q_idx + 1..]);
+                    let mut got_state = String::new();
+                    for (k, v) in params {
+                        if k == "code" { auth_code = v; }
+                        else if k == "error" { auth_error = v; }
+                        else if k == "state" { got_state = v; }
+                    }
+                    let ok_state = got_state == expected_state;
+                    let html = if !auth_code.is_empty() && ok_state {
+                        "<!doctype html><html><meta charset='utf-8'><body style='background:#0b0c11;color:#f3f5fa;font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0'><div><h2>✅ Google-аккаунт подключён к RustRush!</h2><p>Эту вкладку можно закрыть и вернуться в приложение.</p></div></body></html>"
+                    } else {
+                        "<!doctype html><html><meta charset='utf-8'><body style='background:#0b0c11;color:#ffb0aa;font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0'><div><h2>❌ Вход отменён или ошибка</h2><p>Вернись в RustRush и попробуй снова.</p></div></body></html>"
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        html.len(),
+                        html
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.flush();
+                    if !ok_state && !auth_code.is_empty() {
+                        auth_code.clear();
+                        auth_error = "Несовпадение OAuth state".into();
+                    }
+                    if !auth_code.is_empty() || !auth_error.is_empty() {
+                        break;
+                    }
+                } else {
+                    let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+                }
+            }
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(120));
+            }
+            Err(e) => {
+                auth_error = format!("Ошибка сокета: {e}");
+                break;
+            }
+        }
+    }
+
+    if auth_code.is_empty() {
+        let msg = if auth_error.is_empty() {
+            "Время ожидания входа (3 мин) вышло.".into()
+        } else {
+            format!("Вход через Google не завершён: {auth_error}")
+        };
+        return json!({ "ok": false, "message": msg });
+    }
+
+    let mut form = format!(
+        "code={}&client_id={}&redirect_uri={}&grant_type=authorization_code&code_verifier={}",
+        url_encode(&auth_code),
+        url_encode(&client_id),
+        url_encode(&redirect_uri),
+        url_encode(&verifier),
+    );
+    if !client_secret.is_empty() {
+        form.push_str(&format!("&client_secret={}", url_encode(&client_secret)));
+    }
+    let tok_json = match exchange_google_form(&form) {
+        Ok(v) => v,
+        Err(e) => return json!({ "ok": false, "message": e }),
+    };
+    let access = tok_json["access_token"].as_str().unwrap_or("").to_string();
+    if access.is_empty() {
+        return json!({ "ok": false, "message": "Google не вернул access_token." });
+    }
+    let refresh = tok_json["refresh_token"]
+        .as_str()
+        .map(|s| s.to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| st.refresh_token.clone());
+    let expires_in = tok_json["expires_in"].as_u64().unwrap_or(3600);
+
+    let (mut email, mut name) = (String::new(), String::new());
+    if let Ok(r) = http_agent()
+        .get("https://www.googleapis.com/oauth2/v2/userinfo")
+        .set("Authorization", &format!("Bearer {access}"))
+        .call()
+    {
+        if let Ok(u) = r.into_json::<Value>() {
+            email = u["email"].as_str().unwrap_or("").to_string();
+            name = u["name"].as_str().unwrap_or("").to_string();
+        }
+    }
+
+    st = GoogleAuthState {
+        client_id,
+        client_secret,
+        access_token: access,
+        refresh_token: refresh,
+        expires_at_ms: now_ms() + expires_in * 1000,
+        email: email.clone(),
+        name: name.clone(),
+        last_sync_ms: st.last_sync_ms,
+    };
+    save_google_auth(&st);
+    json!({ "ok": true, "email": email, "name": name })
+}
+
+fn find_drive_progress_file(access_token: &str) -> Result<Option<String>, String> {
+    let url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=name%3D%27rustrush_progress.json%27&fields=files(id,name,modifiedTime)&pageSize=5";
+    match http_agent()
+        .get(url)
+        .set("Authorization", &format!("Bearer {access_token}"))
+        .call()
+    {
+        Ok(resp) => {
+            let v = resp.into_json::<Value>().map_err(|e| format!("Drive JSON: {e}"))?;
+            Ok(v["files"][0]["id"].as_str().map(|s| s.to_string()))
+        }
+        Err(ureq::Error::Status(code, resp)) => {
+            let txt = resp.into_string().unwrap_or_default();
+            Err(format!("Drive list ({code}): {txt}"))
+        }
+        Err(e) => Err(format!("Ошибка сети Drive: {e}")),
+    }
+}
+
+fn google_pull_progress() -> Value {
+    let st = match ensure_google_access_token() {
+        Ok(s) => s,
+        Err(e) => return json!({ "ok": false, "message": e }),
+    };
+    let file_id = match find_drive_progress_file(&st.access_token) {
+        Ok(Some(id)) => id,
+        Ok(None) => return json!({ "ok": true, "found": false, "email": st.email }),
+        Err(e) => return json!({ "ok": false, "message": e }),
+    };
+    let url = format!("https://www.googleapis.com/drive/v3/files/{file_id}?alt=media");
+    match http_agent()
+        .get(&url)
+        .set("Authorization", &format!("Bearer {}", st.access_token))
+        .call()
+    {
+        Ok(resp) => match resp.into_string() {
+            Ok(data) => json!({ "ok": true, "found": true, "dataJson": data, "email": st.email }),
+            Err(e) => json!({ "ok": false, "message": format!("Ошибка чтения файла Drive: {e}") }),
+        },
+        Err(ureq::Error::Status(code, resp)) => {
+            json!({ "ok": false, "message": format!("Drive download ({code}): {}", resp.into_string().unwrap_or_default()) })
+        }
+        Err(e) => json!({ "ok": false, "message": format!("Ошибка сети Drive: {e}") }),
+    }
+}
+
+fn google_push_progress(raw_json: &str) -> Value {
+    let mut st = match ensure_google_access_token() {
+        Ok(s) => s,
+        Err(e) => return json!({ "ok": false, "message": e }),
+    };
+    let existing = match find_drive_progress_file(&st.access_token) {
+        Ok(id) => id,
+        Err(e) => return json!({ "ok": false, "message": e }),
+    };
+    let res = if let Some(fid) = existing {
+        let url = format!("https://www.googleapis.com/upload/drive/v3/files/{fid}?uploadType=media");
+        http_agent()
+            .request("PATCH", &url)
+            .set("Authorization", &format!("Bearer {}", st.access_token))
+            .set("Content-Type", "application/json; charset=UTF-8")
+            .send_string(raw_json)
+    } else {
+        let boundary = "rustrush_sync_boundary_350";
+        let meta = r#"{"name":"rustrush_progress.json","parents":["appDataFolder"]}"#;
+        let body = format!(
+            "--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{raw_json}\r\n--{boundary}--"
+        );
+        http_agent()
+            .post("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart")
+            .set("Authorization", &format!("Bearer {}", st.access_token))
+            .set("Content-Type", &format!("multipart/related; boundary={boundary}"))
+            .send_string(&body)
+    };
+    match res {
+        Ok(_) => {
+            st.last_sync_ms = now_ms();
+            save_google_auth(&st);
+            json!({ "ok": true, "lastSyncMs": st.last_sync_ms, "email": st.email })
+        }
+        Err(ureq::Error::Status(code, resp)) => {
+            json!({ "ok": false, "message": format!("Drive upload ({code}): {}", resp.into_string().unwrap_or_default()) })
+        }
+        Err(e) => json!({ "ok": false, "message": format!("Ошибка загрузки в Drive: {e}") }),
     }
 }
 
@@ -1240,6 +1783,22 @@ fn handle_ipc_request(req: IpcReq, proxy: EventLoopProxy<AppEvent>) {
                 let q = req.args.get(2).and_then(|v| v.as_str()).unwrap_or("");
                 Value::String(ask_ai_mentor(key, ctx, q).to_string())
             }
+            "testAiKey" => {
+                let key = req.args.first().and_then(|v| v.as_str()).unwrap_or("");
+                test_ai_key(key)
+            }
+            "googleGetStatus" => google_get_status(),
+            "googleSignIn" => {
+                let cid = req.args.first().and_then(|v| v.as_str()).unwrap_or("");
+                let csec = req.args.get(1).and_then(|v| v.as_str()).unwrap_or("");
+                google_sign_in(cid, csec)
+            }
+            "googleSignOut" => google_sign_out(),
+            "googlePullProgress" => google_pull_progress(),
+            "googlePushProgress" => {
+                let raw = req.args.first().and_then(|v| v.as_str()).unwrap_or("{}");
+                google_push_progress(raw)
+            }
             "checkUpdates" => {
                 let repo = req.args.first().and_then(|v| v.as_str()).unwrap_or("mastermindexperience/rustrush");
                 Value::String(check_updates(repo).to_string())
@@ -1406,5 +1965,18 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         assert!(ok, "cmd /C code.cmd must succeed, output: {out}");
         assert!(out.contains("WIN_CMD_OK --version"), "Unexpected output: {out}");
+    }
+
+    #[test]
+    fn pkce_sha256_and_base64url_vectors() {
+        let digest = sha256(b"abc");
+        let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(base64url_nopad(b"foo"), "Zm9v");
+        assert_eq!(base64url_nopad(b"fo"), "Zm8");
+        assert_eq!(base64url_nopad(b"f"), "Zg");
+        let params = parse_query_params("code=abc%2F123&state=xyz+1&error=");
+        assert_eq!(params[0], ("code".into(), "abc/123".into()));
+        assert_eq!(params[1], ("state".into(), "xyz 1".into()));
     }
 }

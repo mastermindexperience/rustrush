@@ -12,6 +12,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Base64
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebSettings
@@ -22,8 +23,13 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.URL
+import java.net.URLDecoder
 import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
 
 class MainActivity : Activity() {
 
@@ -398,6 +404,458 @@ class MainActivity : Activity() {
             val raw = prefs.getString("progress_json", "{}") ?: "{}"
             val state = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
             SprintReminderReceiver.showSprintNotification(this@MainActivity, state)
+        }
+
+        private fun resolveAsync(reqId: Int, payload: JSONObject) {
+            val js = "window.__androidAsyncResolve && window.__androidAsyncResolve($reqId, ${JSONObject.quote(payload.toString())});"
+            runOnUiThread { webView?.evaluateJavascript(js, null) }
+        }
+
+        private fun loadGoogleAuthJson(): JSONObject {
+            val raw = prefs.getString("google_auth_json", "{}") ?: "{}"
+            return try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
+        }
+
+        private fun saveGoogleAuthJson(obj: JSONObject) {
+            prefs.edit().putString("google_auth_json", obj.toString()).apply()
+        }
+
+        private fun randomUrlSafeToken(bytesLen: Int = 32): String {
+            val buf = ByteArray(bytesLen)
+            SecureRandom().nextBytes(buf)
+            return Base64.encodeToString(buf, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        }
+
+        private fun sha256Base64Url(text: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+            return Base64.encodeToString(digest, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        }
+
+        private fun exchangeGoogleToken(formBody: String): Pair<Boolean, String> {
+            return try {
+                val conn = (URL("https://oauth2.googleapis.com/token").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 15000
+                    readTimeout = 20000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+                }
+                conn.outputStream.use { it.write(formBody.toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader()?.readText().orEmpty()
+                (code in 200..299) to raw
+            } catch (e: Exception) {
+                false to (e.message ?: "Ошибка сети OAuth")
+            }
+        }
+
+        private fun ensureValidGoogleToken(): Pair<JSONObject?, String?> {
+            val st = loadGoogleAuthJson()
+            val access = st.optString("accessToken", "")
+            val refresh = st.optString("refreshToken", "")
+            if (access.isEmpty() && refresh.isEmpty()) {
+                return null to "Google-аккаунт не подключён."
+            }
+            val expiresAt = st.optLong("expiresAtMs", 0L)
+            if (access.isNotEmpty() && System.currentTimeMillis() + 60_000L < expiresAt) {
+                return st to null
+            }
+            if (refresh.isEmpty()) {
+                return null to "Сессия истекла — войди через Google ещё раз."
+            }
+            val cid = st.optString("clientId", "").trim()
+            val csec = st.optString("clientSecret", "").trim()
+            val form = buildString {
+                append("client_id=").append(URLEncoder.encode(cid, "UTF-8"))
+                append("&refresh_token=").append(URLEncoder.encode(refresh, "UTF-8"))
+                append("&grant_type=refresh_token")
+                if (csec.isNotEmpty()) append("&client_secret=").append(URLEncoder.encode(csec, "UTF-8"))
+            }
+            val (ok, raw) = exchangeGoogleToken(form)
+            if (!ok) return null to "Не удалось обновить токен: $raw"
+            val j = JSONObject(raw)
+            val newTok = j.optString("access_token", "")
+            if (newTok.isEmpty()) return null to "Google не выдал access_token."
+            val expSec = j.optLong("expires_in", 3600L)
+            st.put("accessToken", newTok)
+            st.put("expiresAtMs", System.currentTimeMillis() + expSec * 1000L)
+            saveGoogleAuthJson(st)
+            return st to null
+        }
+
+        private fun findDriveProgressFileId(accessToken: String): Pair<String?, String?> {
+            return try {
+                val url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=name%3D%27rustrush_progress.json%27&fields=files(id,name,modifiedTime)&pageSize=5"
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 12000
+                    readTimeout = 20000
+                    setRequestProperty("Authorization", "Bearer $accessToken")
+                }
+                val code = conn.responseCode
+                val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader()?.readText().orEmpty()
+                if (code !in 200..299) return null to "Drive list ($code): $raw"
+                val files = JSONObject(raw).optJSONArray("files")
+                val id = if (files != null && files.length() > 0) files.optJSONObject(0)?.optString("id", "") else ""
+                id?.ifEmpty { null } to null
+            } catch (e: Exception) {
+                null to "Ошибка сети Drive: ${e.message}"
+            }
+        }
+
+        @JavascriptInterface
+        fun googleGetStatus(): String {
+            val st = loadGoogleAuthJson()
+            val signedIn = st.optString("accessToken", "").isNotEmpty() || st.optString("refreshToken", "").isNotEmpty()
+            return JSONObject().apply {
+                put("ok", true)
+                put("signedIn", signedIn)
+                put("email", st.optString("email", ""))
+                put("name", st.optString("name", ""))
+                put("clientId", st.optString("clientId", ""))
+                put("hasClientSecret", st.optString("clientSecret", "").isNotEmpty())
+                put("lastSyncMs", st.optLong("lastSyncMs", 0L))
+            }.toString()
+        }
+
+        @JavascriptInterface
+        fun googleSignOut(): String {
+            val st = loadGoogleAuthJson()
+            st.remove("accessToken")
+            st.remove("refreshToken")
+            st.remove("expiresAtMs")
+            st.remove("email")
+            st.remove("name")
+            saveGoogleAuthJson(st)
+            return JSONObject().apply { put("ok", true) }.toString()
+        }
+
+        @JavascriptInterface
+        fun googleSignInAsync(reqId: Int, clientIdRaw: String, clientSecretRaw: String) {
+            Thread {
+                val st = loadGoogleAuthJson()
+                val cid = clientIdRaw.trim().ifEmpty { st.optString("clientId", "").trim() }
+                val csec = if (clientIdRaw.trim().isEmpty() && clientSecretRaw.trim().isEmpty()) {
+                    st.optString("clientSecret", "").trim()
+                } else {
+                    clientSecretRaw.trim()
+                }
+                if (cid.isEmpty()) {
+                    resolveAsync(reqId, JSONObject().apply {
+                        put("ok", false)
+                        put("message", "Вставь Google OAuth Client ID (Desktop app из Google Cloud Console).")
+                    })
+                    return@Thread
+                }
+
+                var server: ServerSocket? = null
+                try {
+                    server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+                    server.soTimeout = 180_000
+                    val port = server.localPort
+                    val redirectUri = "http://127.0.0.1:$port"
+                    val verifier = randomUrlSafeToken(32)
+                    val challenge = sha256Base64Url(verifier)
+                    val expectedState = randomUrlSafeToken(24)
+                    val scopes = "https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile"
+                    val authUrl = "https://accounts.google.com/o/oauth2/v2/auth" +
+                        "?client_id=" + URLEncoder.encode(cid, "UTF-8") +
+                        "&redirect_uri=" + URLEncoder.encode(redirectUri, "UTF-8") +
+                        "&response_type=code" +
+                        "&scope=" + URLEncoder.encode(scopes, "UTF-8") +
+                        "&code_challenge=" + URLEncoder.encode(challenge, "UTF-8") +
+                        "&code_challenge_method=S256" +
+                        "&access_type=offline&prompt=consent%20select_account" +
+                        "&state=" + URLEncoder.encode(expectedState, "UTF-8")
+
+                    openExternalUrl(authUrl)
+
+                    var authCode = ""
+                    var authErr = ""
+                    val deadline = System.currentTimeMillis() + 180_000L
+                    while (System.currentTimeMillis() < deadline) {
+                        val sock = server.accept()
+                        sock.soTimeout = 3000
+                        val reqLine = sock.getInputStream().bufferedReader().readLine().orEmpty()
+                        val path = reqLine.split(" ").getOrNull(1).orEmpty()
+                        val qIdx = path.indexOf('?')
+                        if (qIdx >= 0) {
+                            var gotState = ""
+                            val pairs = path.substring(qIdx + 1).split('&')
+                            for (p in pairs) {
+                                val kv = p.split('=', limit = 2)
+                                val k = URLDecoder.decode(kv.getOrElse(0) { "" }, "UTF-8")
+                                val v = URLDecoder.decode(kv.getOrElse(1) { "" }, "UTF-8")
+                                when (k) {
+                                    "code" -> authCode = v
+                                    "error" -> authErr = v
+                                    "state" -> gotState = v
+                                }
+                            }
+                            val okState = gotState == expectedState
+                            val html = if (authCode.isNotEmpty() && okState) {
+                                "<!doctype html><html><meta charset='utf-8'><body style='background:#0b0c11;color:#f3f5fa;font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0;padding:20px;text-align:center'><div><h2>✅ Google-аккаунт подключён!</h2><p>Возвращайся в RustRush.</p></div></body></html>"
+                            } else {
+                                "<!doctype html><html><meta charset='utf-8'><body style='background:#0b0c11;color:#ffb0aa;font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0;padding:20px;text-align:center'><div><h2>❌ Вход отменён</h2><p>Вернись в RustRush.</p></div></body></html>"
+                            }
+                            val bodyBytes = html.toByteArray(Charsets.UTF_8)
+                            val hdr = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${bodyBytes.size}\r\nConnection: close\r\n\r\n"
+                            sock.getOutputStream().apply {
+                                write(hdr.toByteArray(Charsets.UTF_8))
+                                write(bodyBytes)
+                                flush()
+                            }
+                            sock.close()
+                            if (!okState && authCode.isNotEmpty()) {
+                                authCode = ""
+                                authErr = "Несовпадение OAuth state"
+                            }
+                            if (authCode.isNotEmpty() || authErr.isNotEmpty()) break
+                        } else {
+                            sock.getOutputStream().write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".toByteArray())
+                            sock.close()
+                        }
+                    }
+
+                    runOnUiThread {
+                        try {
+                            startActivity(Intent(this@MainActivity, MainActivity::class.java).addFlags(
+                                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            ))
+                        } catch (_: Exception) {}
+                    }
+
+                    if (authCode.isEmpty()) {
+                        resolveAsync(reqId, JSONObject().apply {
+                            put("ok", false)
+                            put("message", if (authErr.isNotEmpty()) "Ошибка Google входа: $authErr" else "Время ожидания входа истекло.")
+                        })
+                        return@Thread
+                    }
+
+                    val form = buildString {
+                        append("code=").append(URLEncoder.encode(authCode, "UTF-8"))
+                        append("&client_id=").append(URLEncoder.encode(cid, "UTF-8"))
+                        append("&redirect_uri=").append(URLEncoder.encode(redirectUri, "UTF-8"))
+                        append("&grant_type=authorization_code")
+                        append("&code_verifier=").append(URLEncoder.encode(verifier, "UTF-8"))
+                        if (csec.isNotEmpty()) append("&client_secret=").append(URLEncoder.encode(csec, "UTF-8"))
+                    }
+                    val (tokOk, tokRaw) = exchangeGoogleToken(form)
+                    if (!tokOk) {
+                        resolveAsync(reqId, JSONObject().apply {
+                            put("ok", false)
+                            put("message", "Ошибка обмена токена: $tokRaw")
+                        })
+                        return@Thread
+                    }
+                    val tj = JSONObject(tokRaw)
+                    val access = tj.optString("access_token", "")
+                    if (access.isEmpty()) {
+                        resolveAsync(reqId, JSONObject().apply { put("ok", false); put("message", "Пустой access_token") })
+                        return@Thread
+                    }
+                    val refresh = tj.optString("refresh_token", "").ifEmpty { st.optString("refreshToken", "") }
+                    val expSec = tj.optLong("expires_in", 3600L)
+
+                    var email = ""
+                    var name = ""
+                    try {
+                        val uConn = (URL("https://www.googleapis.com/oauth2/v2/userinfo").openConnection() as HttpURLConnection).apply {
+                            requestMethod = "GET"
+                            connectTimeout = 10000
+                            readTimeout = 10000
+                            setRequestProperty("Authorization", "Bearer $access")
+                        }
+                        if (uConn.responseCode in 200..299) {
+                            val uj = JSONObject(uConn.inputStream.bufferedReader().readText())
+                            email = uj.optString("email", "")
+                            name = uj.optString("name", "")
+                        }
+                    } catch (_: Exception) {}
+
+                    val nextAuth = JSONObject().apply {
+                        put("clientId", cid)
+                        put("clientSecret", csec)
+                        put("accessToken", access)
+                        put("refreshToken", refresh)
+                        put("expiresAtMs", System.currentTimeMillis() + expSec * 1000L)
+                        put("email", email)
+                        put("name", name)
+                        put("lastSyncMs", st.optLong("lastSyncMs", 0L))
+                    }
+                    saveGoogleAuthJson(nextAuth)
+                    resolveAsync(reqId, JSONObject().apply {
+                        put("ok", true)
+                        put("email", email)
+                        put("name", name)
+                    })
+                } catch (e: Exception) {
+                    resolveAsync(reqId, JSONObject().apply {
+                        put("ok", false)
+                        put("message", "Ошибка OAuth: ${e.message}")
+                    })
+                } finally {
+                    try { server?.close() } catch (_: Exception) {}
+                }
+            }.start()
+        }
+
+        @JavascriptInterface
+        fun googlePullProgressAsync(reqId: Int) {
+            Thread {
+                val (st, err) = ensureValidGoogleToken()
+                if (st == null) {
+                    resolveAsync(reqId, JSONObject().apply { put("ok", false); put("message", err ?: "Не авторизован") })
+                    return@Thread
+                }
+                val token = st.optString("accessToken", "")
+                val email = st.optString("email", "")
+                val (fileId, listErr) = findDriveProgressFileId(token)
+                if (listErr != null) {
+                    resolveAsync(reqId, JSONObject().apply { put("ok", false); put("message", listErr) })
+                    return@Thread
+                }
+                if (fileId == null) {
+                    resolveAsync(reqId, JSONObject().apply { put("ok", true); put("found", false); put("email", email) })
+                    return@Thread
+                }
+                try {
+                    val conn = (URL("https://www.googleapis.com/drive/v3/files/$fileId?alt=media").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 12000
+                        readTimeout = 20000
+                        setRequestProperty("Authorization", "Bearer $token")
+                    }
+                    val code = conn.responseCode
+                    val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                        ?.bufferedReader()?.readText().orEmpty()
+                    if (code in 200..299) {
+                        resolveAsync(reqId, JSONObject().apply {
+                            put("ok", true)
+                            put("found", true)
+                            put("dataJson", raw)
+                            put("email", email)
+                        })
+                    } else {
+                        resolveAsync(reqId, JSONObject().apply { put("ok", false); put("message", "Drive read ($code): $raw") })
+                    }
+                } catch (e: Exception) {
+                    resolveAsync(reqId, JSONObject().apply { put("ok", false); put("message", "Ошибка Drive: ${e.message}") })
+                }
+            }.start()
+        }
+
+        @JavascriptInterface
+        fun googlePushProgressAsync(reqId: Int, rawJson: String) {
+            Thread {
+                val (st, err) = ensureValidGoogleToken()
+                if (st == null) {
+                    resolveAsync(reqId, JSONObject().apply { put("ok", false); put("message", err ?: "Не авторизован") })
+                    return@Thread
+                }
+                val token = st.optString("accessToken", "")
+                val email = st.optString("email", "")
+                val (existingId, listErr) = findDriveProgressFileId(token)
+                if (listErr != null) {
+                    resolveAsync(reqId, JSONObject().apply { put("ok", false); put("message", listErr) })
+                    return@Thread
+                }
+                try {
+                    val code: Int
+                    val respText: String
+                    if (existingId != null) {
+                        val conn = (URL("https://www.googleapis.com/upload/drive/v3/files/$existingId?uploadType=media").openConnection() as HttpURLConnection).apply {
+                            requestMethod = "PATCH"
+                            connectTimeout = 12000
+                            readTimeout = 20000
+                            doOutput = true
+                            setRequestProperty("Authorization", "Bearer $token")
+                            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                        }
+                        conn.outputStream.use { it.write(rawJson.toByteArray(Charsets.UTF_8)) }
+                        code = conn.responseCode
+                        respText = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
+                    } else {
+                        val boundary = "rustrush_sync_boundary_350"
+                        val meta = """{"name":"rustrush_progress.json","parents":["appDataFolder"]}"""
+                        val body = "--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n" +
+                            "--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$rawJson\r\n--$boundary--"
+                        val conn = (URL("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart").openConnection() as HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            connectTimeout = 12000
+                            readTimeout = 20000
+                            doOutput = true
+                            setRequestProperty("Authorization", "Bearer $token")
+                            setRequestProperty("Content-Type", "multipart/related; boundary=$boundary")
+                        }
+                        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                        code = conn.responseCode
+                        respText = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
+                    }
+                    if (code in 200..299) {
+                        val syncMs = System.currentTimeMillis()
+                        st.put("lastSyncMs", syncMs)
+                        saveGoogleAuthJson(st)
+                        resolveAsync(reqId, JSONObject().apply {
+                            put("ok", true)
+                            put("lastSyncMs", syncMs)
+                            put("email", email)
+                        })
+                    } else {
+                        resolveAsync(reqId, JSONObject().apply { put("ok", false); put("message", "Drive upload ($code): $respText") })
+                    }
+                } catch (e: Exception) {
+                    resolveAsync(reqId, JSONObject().apply { put("ok", false); put("message", "Ошибка загрузки Drive: ${e.message}") })
+                }
+            }.start()
+        }
+
+        @JavascriptInterface
+        fun testAiKeyAsync(reqId: Int, apiKey: String) {
+            Thread {
+                val key = apiKey.trim()
+                if (key.isEmpty()) {
+                    resolveAsync(reqId, JSONObject().apply {
+                        put("ok", false)
+                        put("message", "Ключ пустой. Получи бесплатный ключ на aistudio.google.com/apikey")
+                    })
+                    return@Thread
+                }
+                try {
+                    val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" +
+                        URLEncoder.encode(key, "UTF-8")
+                    val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 12000
+                        readTimeout = 20000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    }
+                    val body = """{"contents":[{"parts":[{"text":"Ответь одним словом: OK"}]}]}"""
+                    conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                    val code = conn.responseCode
+                    if (code in 200..299) {
+                        resolveAsync(reqId, JSONObject().apply {
+                            put("ok", true)
+                            put("message", "✅ Бесплатный Gemini API-ключ работает! ИИ-наставник готов.")
+                        })
+                    } else {
+                        val raw = conn.errorStream?.bufferedReader()?.readText().orEmpty()
+                        resolveAsync(reqId, JSONObject().apply {
+                            put("ok", false)
+                            put("message", "❌ Ключ не подошёл ($code): $raw")
+                        })
+                    }
+                } catch (e: Exception) {
+                    resolveAsync(reqId, JSONObject().apply {
+                        put("ok", false)
+                        put("message", "❌ Ошибка сети: ${e.message}")
+                    })
+                }
+            }.start()
         }
     }
 }
