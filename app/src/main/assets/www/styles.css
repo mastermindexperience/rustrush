@@ -858,3 +858,17 @@ code {
   gap: 6px;
   align-items: center;
 }
+
+.voice-select {
+  flex: 1 1 170px;
+  max-width: 100%;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  outline: none;
+  cursor: pointer;
+}

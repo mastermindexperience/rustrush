@@ -519,6 +519,70 @@ fn test_ai_key(api_key: &str) -> Value {
     }
 }
 
+fn ask_ai_tts(api_key: &str, text: &str, voice_name: &str) -> Value {
+    let key = api_key.trim();
+    if key.is_empty() {
+        return json!({
+            "ok": false,
+            "needKey": true,
+            "message": "Вставь бесплатный Gemini API-ключ в разделе «✦ ИИ», чтобы включить живой нейроголос."
+        });
+    }
+    let clean_voice = match voice_name.trim() {
+        "Puck" | "Charon" | "Kore" | "Aoede" | "Zephyr" | "Fenrir" | "Leda" => voice_name.trim(),
+        _ => "Puck",
+    };
+    let spoken = format!(
+        "Озвучь текст по-русски дружелюбным, тёплым, живым и чётким голосом преподавателя программирования:\n{}",
+        text.trim()
+    );
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key={}",
+        url_encode(key)
+    );
+    let body = json!({
+        "contents": [{ "parts": [{ "text": spoken }] }],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "voiceConfig": {
+                    "prebuiltVoiceConfig": {
+                        "voiceName": clean_voice
+                    }
+                }
+            }
+        }
+    });
+    match http_agent()
+        .post(&url)
+        .set("Content-Type", "application/json")
+        .send_json(body)
+    {
+        Ok(resp) => match resp.into_json::<Value>() {
+            Ok(v) => {
+                let part = &v["candidates"][0]["content"]["parts"][0]["inlineData"];
+                let b64 = part["data"].as_str().unwrap_or("");
+                let mime = part["mimeType"].as_str().unwrap_or("audio/L16;codec=pcm;rate=24000");
+                if b64.is_empty() {
+                    json!({ "ok": false, "message": "Gemini TTS не вернул аудио." })
+                } else {
+                    json!({ "ok": true, "audioBase64": b64, "mimeType": mime })
+                }
+            }
+            Err(e) => json!({ "ok": false, "message": format!("Ошибка JSON TTS: {e}") }),
+        },
+        Err(ureq::Error::Status(code, resp)) => {
+            let err_body = resp.into_string().unwrap_or_default();
+            let detail = serde_json::from_str::<Value>(&err_body)
+                .ok()
+                .and_then(|v| v["error"]["message"].as_str().map(|s| s.to_string()))
+                .unwrap_or_else(|| format!("HTTP {code}"));
+            json!({ "ok": false, "message": format!("Ошибка Gemini TTS ({code}): {detail}") })
+        }
+        Err(e) => json!({ "ok": false, "message": format!("Ошибка сети TTS: {e}") }),
+    }
+}
+
 // === GOOGLE ACCOUNT OAUTH2 (PKCE) & DRIVE APPDATA SYNC ===
 
 fn sha256(data: &[u8]) -> [u8; 32] {
@@ -2066,6 +2130,12 @@ fn handle_ipc_request(req: IpcReq, proxy: EventLoopProxy<AppEvent>) {
             "testAiKey" => {
                 let key = req.args.first().and_then(|v| v.as_str()).unwrap_or("");
                 test_ai_key(key)
+            }
+            "askAiTts" => {
+                let key = req.args.first().and_then(|v| v.as_str()).unwrap_or("");
+                let text = req.args.get(1).and_then(|v| v.as_str()).unwrap_or("");
+                let voice = req.args.get(2).and_then(|v| v.as_str()).unwrap_or("Puck");
+                ask_ai_tts(key, text, voice)
             }
             "googleGetStatus" => google_get_status(),
             "googleSignIn" => {

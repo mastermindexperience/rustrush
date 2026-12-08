@@ -40,6 +40,7 @@
         googlePullProgress: 'googlePullProgressAsync',
         googlePushProgress: 'googlePushProgressAsync',
         testAiKey: 'testAiKeyAsync',
+        askAiTts: 'askAiTtsAsync',
         lanSyncPush: 'lanSyncPushAsync'
       };
       const asyncFn = asyncMap[method];
@@ -91,6 +92,7 @@
         notifyMin: Number.isInteger(p.notifyMin) ? p.notifyMin : 0,
         apiKey: typeof p.apiKey === 'string' ? p.apiKey : '',
         syncApiKey: p.syncApiKey !== false,
+        ttsVoice: typeof p.ttsVoice === 'string' ? p.ttsVoice : '',
         lanSyncUrl: typeof p.lanSyncUrl === 'string' ? p.lanSyncUrl : '',
         savedAtMs: Number(p.savedAtMs) || Date.now(),
         chat: Array.isArray(p.chat) ? p.chat : [
@@ -102,7 +104,7 @@
         xp: 0, done: [], arenaDone: [], levelId: 0, taskIdx: 0, arenaId: 'rc_001',
         sprintStartMs: Date.now(), dailyCounts: {}, streak: 1, lastActiveDate: todayStr(),
         notifyEnabled: false, notifyHour: 19, notifyMin: 0, apiKey: '', syncApiKey: true,
-        lanSyncUrl: '', savedAtMs: Date.now(), chat: []
+        ttsVoice: '', lanSyncUrl: '', savedAtMs: Date.now(), chat: []
       };
     }
   }
@@ -181,14 +183,29 @@
   let tabs = [];
   let panels = [];
 
+  let activeAudio = null;
+  let ttsSpeakSeq = 0;
+  const ttsAudioCache = new Map();
+
   function stopVideoPlay() {
+    ttsSpeakSeq++;
     if (videoTimer) {
       clearTimeout(videoTimer);
       videoTimer = null;
     }
+    if (activeAudio) {
+      try {
+        activeAudio.pause();
+        activeAudio.currentTime = 0;
+      } catch (_) {}
+      activeAudio = null;
+    }
     try {
       if (window.speechSynthesis) window.speechSynthesis.cancel();
     } catch (_) {}
+    if (hasAndroidBridge() && typeof window.RustBridge.nativeTtsStop === 'function') {
+      try { window.RustBridge.nativeTtsStop(); } catch (_) {}
+    }
     const btn = document.getElementById('btn-vid-play');
     if (btn) btn.textContent = '▶ Смотреть';
   }
@@ -441,15 +458,241 @@
     applyTheoryMode();
   });
 
-  function speakNarration(text) {
-    if (!videoVoiceOn || !window.speechSynthesis) return;
+  const GEMINI_VOICES = [
+    { id: 'gemini:Puck', label: '🧠 Нейро-диктор: Puck (живой мужской)' },
+    { id: 'gemini:Charon', label: '🧠 Нейро-диктор: Charon (спокойный мужской)' },
+    { id: 'gemini:Kore', label: '🧠 Нейро-диктор: Kore (тёплый женский)' },
+    { id: 'gemini:Aoede', label: '🧠 Нейро-диктор: Aoede (мягкий женский)' },
+    { id: 'gemini:Zephyr', label: '🧠 Нейро-диктор: Zephyr (бодрый)' }
+  ];
+
+  function rankWebVoice(v) {
+    const n = (v.name || '').toLowerCase();
+    const l = (v.lang || '').toLowerCase();
+    if (!l.startsWith('ru')) return -1000;
+    let score = 100;
+    if (n.includes('natural') || n.includes('online')) score += 500;
+    if (n.includes('neural') || n.includes('wavenet')) score += 450;
+    if (n.includes('google')) score += 300;
+    if (n.includes('dmitry') || n.includes('svetlana') || n.includes('dariya')) score += 250;
+    if (n.includes('pavel')) score += 80;
+    if (n.includes('irina')) score -= 60;
+    return score;
+  }
+
+  function getSortedWebRuVoices() {
+    if (!window.speechSynthesis || typeof window.speechSynthesis.getVoices !== 'function') return [];
+    return window.speechSynthesis
+      .getVoices()
+      .filter(v => (v.lang || '').toLowerCase().startsWith('ru'))
+      .sort((a, b) => rankWebVoice(b) - rankWebVoice(a));
+  }
+
+  function getAndroidRuVoices() {
+    if (!hasAndroidBridge() || typeof window.RustBridge.nativeTtsList !== 'function') return [];
+    try {
+      const list = JSON.parse(window.RustBridge.nativeTtsList() || '[]');
+      return Array.isArray(list) ? list : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function populateVoiceSelect() {
+    const sel = document.getElementById('vid-voice-select');
+    if (!sel) return;
+    const prev = prog.ttsVoice || sel.value;
+    sel.innerHTML = '';
+
+    GEMINI_VOICES.forEach(gv => {
+      const opt = document.createElement('option');
+      opt.value = gv.id;
+      opt.textContent = gv.label;
+      sel.appendChild(opt);
+    });
+
+    const androidVoices = getAndroidRuVoices();
+    androidVoices.forEach(av => {
+      const opt = document.createElement('option');
+      opt.value = `android:${av.name}`;
+      opt.textContent = `📱 Google TTS: ${av.name.replace('ru-ru-x-', '').replace('-local', ' (HD)').replace('-network', ' (Online)')}`;
+      sel.appendChild(opt);
+    });
+
+    const webVoices = getSortedWebRuVoices();
+    webVoices.forEach(wv => {
+      const opt = document.createElement('option');
+      opt.value = `web:${wv.name}`;
+      const isNatural = /natural|online|neural|google/i.test(wv.name);
+      opt.textContent = `${isNatural ? '✨' : '🔊'} Система: ${wv.name.replace('Microsoft ', '').replace(' - Russian (Russia)', '')}`;
+      sel.appendChild(opt);
+    });
+
+    let chosen = prev;
+    if (!chosen || !Array.from(sel.options).some(o => o.value === chosen)) {
+      if ((prog.apiKey || '').trim()) {
+        chosen = 'gemini:Puck';
+      } else if (webVoices.length && rankWebVoice(webVoices[0]) >= 300) {
+        chosen = `web:${webVoices[0].name}`;
+      } else if (androidVoices.length) {
+        chosen = `android:${androidVoices[0].name}`;
+      } else if (webVoices.length) {
+        chosen = `web:${webVoices[0].name}`;
+      } else {
+        chosen = 'gemini:Puck';
+      }
+    }
+    sel.value = chosen;
+    prog.ttsVoice = chosen;
+  }
+
+  if (window.speechSynthesis && 'onvoiceschanged' in window.speechSynthesis) {
+    window.speechSynthesis.onvoiceschanged = populateVoiceSelect;
+  }
+  setTimeout(populateVoiceSelect, 350);
+  setTimeout(populateVoiceSelect, 1400);
+
+  const vidVoiceSel = document.getElementById('vid-voice-select');
+  if (vidVoiceSel) {
+    vidVoiceSel.addEventListener('change', () => {
+      prog.ttsVoice = vidVoiceSel.value;
+      saveProgress();
+      if (videoVoiceOn) {
+        const sc = getCurrentLevel().video?.scenes[videoSceneIdx];
+        if (sc) speakNarration(sc.narration);
+      }
+    });
+  }
+
+  function pcmBase64ToWavUrl(b64, mimeType) {
+    const bin = atob(b64);
+    const len = bin.length;
+    const lowerMime = (mimeType || '').toLowerCase();
+    if (lowerMime.includes('wav') || lowerMime.includes('mpeg') || lowerMime.includes('mp3') || lowerMime.includes('ogg')) {
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+      return URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+    }
+    const rateMatch = /rate=(\d+)/i.exec(mimeType || '');
+    const sampleRate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
+    const buf = new ArrayBuffer(44 + len);
+    const view = new DataView(buf);
+    const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + len, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, len, true);
+    const outBytes = new Uint8Array(buf, 44);
+    for (let i = 0; i < len; i++) outBytes[i] = bin.charCodeAt(i);
+    return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+  }
+
+  function speakLocalFallback(text) {
+    const selVal = prog.ttsVoice || '';
+    if (hasAndroidBridge() && typeof window.RustBridge.nativeTtsSpeak === 'function') {
+      const vName = selVal.startsWith('android:') ? selVal.slice(8) : '';
+      window.RustBridge.nativeTtsSpeak(text, videoSpeed, vName);
+      return;
+    }
+    if (!window.speechSynthesis) return;
     try {
       window.speechSynthesis.cancel();
       const utt = new SpeechSynthesisUtterance(text);
       utt.lang = 'ru-RU';
       utt.rate = videoSpeed;
+      utt.pitch = 0.96;
+      const voices = getSortedWebRuVoices();
+      const wantedName = selVal.startsWith('web:') ? selVal.slice(4) : '';
+      const chosen = (wantedName && voices.find(v => v.name === wantedName)) || voices[0];
+      if (chosen) utt.voice = chosen;
       window.speechSynthesis.speak(utt);
     } catch (_) {}
+  }
+
+  async function prefetchGeminiTts(text, voiceName) {
+    const key = (prog.apiKey || '').trim();
+    if (!key || !text || !hasBridge()) return;
+    const cacheKey = `${voiceName}|${text}`;
+    if (ttsAudioCache.has(cacheKey)) return;
+    try {
+      const res = await callBridge('askAiTts', key, text, voiceName);
+      if (res && res.ok && res.audioBase64) {
+        ttsAudioCache.set(cacheKey, pcmBase64ToWavUrl(res.audioBase64, res.mimeType));
+      }
+    } catch (_) {}
+  }
+
+  async function speakNarration(text, nextText = '') {
+    if (!videoVoiceOn || !text) return;
+    const seq = ++ttsSpeakSeq;
+    const hintEl = document.getElementById('vid-voice-hint');
+    if (activeAudio) {
+      try { activeAudio.pause(); activeAudio.currentTime = 0; } catch (_) {}
+      activeAudio = null;
+    }
+    try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {}
+    if (hasAndroidBridge() && typeof window.RustBridge.nativeTtsStop === 'function') {
+      try { window.RustBridge.nativeTtsStop(); } catch (_) {}
+    }
+
+    const sel = prog.ttsVoice || 'gemini:Puck';
+    if (sel.startsWith('gemini:')) {
+      const voiceName = sel.slice(7) || 'Puck';
+      const apiKey = (prog.apiKey || '').trim();
+      if (!apiKey) {
+        if (hintEl) {
+          hintEl.hidden = false;
+          hintEl.style.color = '#ffd18c';
+          hintEl.textContent = '💡 Для студийного живого голоса вставь бесплатный Gemini ключ в «✦ ИИ» — пока играет системный голос.';
+        }
+        speakLocalFallback(text);
+        return;
+      }
+      const cacheKey = `${voiceName}|${text}`;
+      let wavUrl = ttsAudioCache.get(cacheKey);
+      if (!wavUrl && hasBridge()) {
+        if (hintEl) {
+          hintEl.hidden = false;
+          hintEl.style.color = '#a6d4ff';
+          hintEl.textContent = `🎙 Синтезирую живой нейроголос (${voiceName})…`;
+        }
+        const res = await callBridge('askAiTts', apiKey, text, voiceName);
+        if (seq !== ttsSpeakSeq || !videoVoiceOn) return;
+        if (res && res.ok && res.audioBase64) {
+          wavUrl = pcmBase64ToWavUrl(res.audioBase64, res.mimeType);
+          ttsAudioCache.set(cacheKey, wavUrl);
+        } else {
+          if (hintEl) {
+            hintEl.hidden = false;
+            hintEl.style.color = '#ffb0aa';
+            hintEl.textContent = `${res?.message || 'Ошибка нейроголоса'} — играю системный голос.`;
+          }
+          speakLocalFallback(text);
+          return;
+        }
+      }
+      if (wavUrl && seq === ttsSpeakSeq && videoVoiceOn) {
+        if (hintEl) hintEl.hidden = true;
+        const audio = new Audio(wavUrl);
+        audio.playbackRate = videoSpeed;
+        activeAudio = audio;
+        audio.play().catch(() => speakLocalFallback(text));
+        if (nextText) prefetchGeminiTts(nextText, voiceName);
+        return;
+      }
+    }
+
+    if (hintEl) hintEl.hidden = true;
+    speakLocalFallback(text);
   }
 
   function renderVideoScene(lvl, idx) {
@@ -538,14 +781,27 @@
     const sc = vid.scenes[videoSceneIdx];
     const baseMs = Math.max(4200, Math.min(9000, (sc.narration || '').length * 48));
     videoTimer = setTimeout(() => {
-      if (videoSceneIdx + 1 >= vid.scenes.length) {
-        stopVideoPlay();
+      if (!videoTimer) return;
+      if (activeAudio && !activeAudio.ended && !activeAudio.paused) {
+        activeAudio.onended = () => {
+          if (!videoTimer) return;
+          advanceVideoScene(lvl, vid);
+        };
         return;
       }
-      renderVideoScene(lvl, videoSceneIdx + 1);
-      speakNarration(vid.scenes[videoSceneIdx].narration);
-      scheduleNextVideoScene();
+      advanceVideoScene(lvl, vid);
     }, Math.round(baseMs / videoSpeed));
+  }
+
+  function advanceVideoScene(lvl, vid) {
+    if (videoSceneIdx + 1 >= vid.scenes.length) {
+      stopVideoPlay();
+      return;
+    }
+    renderVideoScene(lvl, videoSceneIdx + 1);
+    const nextSc = vid.scenes[videoSceneIdx + 1];
+    speakNarration(vid.scenes[videoSceneIdx].narration, nextSc ? nextSc.narration : '');
+    scheduleNextVideoScene();
   }
 
   document.getElementById('btn-vid-play').addEventListener('click', () => {
@@ -561,7 +817,9 @@
     }
     btn.textContent = '⏸ Пауза';
     videoTimer = 1;
-    speakNarration(lvl.video.scenes[videoSceneIdx].narration);
+    const curSc = lvl.video.scenes[videoSceneIdx];
+    const nextSc = lvl.video.scenes[videoSceneIdx + 1];
+    speakNarration(curSc.narration, nextSc ? nextSc.narration : '');
     scheduleNextVideoScene();
   });
 
@@ -579,6 +837,7 @@
     const speeds = [1, 1.25, 1.5];
     videoSpeed = speeds[(speeds.indexOf(videoSpeed) + 1) % speeds.length];
     document.getElementById('btn-vid-speed').textContent = `${videoSpeed}x`;
+    if (activeAudio) activeAudio.playbackRate = videoSpeed;
   });
 
   document.getElementById('btn-vid-voice').addEventListener('click', () => {
@@ -586,11 +845,22 @@
     const btn = document.getElementById('btn-vid-voice');
     btn.textContent = videoVoiceOn ? '🔊 Голос: Вкл' : '🔊 Голос: Выкл';
     btn.classList.toggle('is-active', videoVoiceOn);
-    if (!videoVoiceOn && window.speechSynthesis) {
-      try { window.speechSynthesis.cancel(); } catch (_) {}
-    } else if (videoVoiceOn) {
-      const sc = getCurrentLevel().video?.scenes[videoSceneIdx];
-      if (sc) speakNarration(sc.narration);
+    if (!videoVoiceOn) {
+      ttsSpeakSeq++;
+      if (activeAudio) {
+        try { activeAudio.pause(); activeAudio.currentTime = 0; } catch (_) {}
+        activeAudio = null;
+      }
+      if (window.speechSynthesis) try { window.speechSynthesis.cancel(); } catch (_) {}
+      if (hasAndroidBridge() && typeof window.RustBridge.nativeTtsStop === 'function') {
+        try { window.RustBridge.nativeTtsStop(); } catch (_) {}
+      }
+    } else {
+      populateVoiceSelect();
+      const vid = getCurrentLevel().video;
+      const sc = vid?.scenes[videoSceneIdx];
+      const nextSc = vid?.scenes[videoSceneIdx + 1];
+      if (sc) speakNarration(sc.narration, nextSc ? nextSc.narration : '');
     }
   });
 
@@ -1165,7 +1435,7 @@
       line.textContent = 'Проверяю GitHub Releases (mastermindexperience/rustrush)…';
     }
     if (!hasBridge()) {
-      if (!silent) line.textContent = 'Установлена версия v3.6.0';
+      if (!silent) line.textContent = 'Установлена версия v3.6.1';
       return;
     }
     try {

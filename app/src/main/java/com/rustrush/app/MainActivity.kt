@@ -12,6 +12,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.speech.tts.TextToSpeech
 import android.util.Base64
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
@@ -30,17 +31,27 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Locale
 
 class MainActivity : Activity() {
 
     private var webView: WebView? = null
     private var pendingTab: String = ""
+    private var tts: TextToSpeech? = null
+    @Volatile private var ttsReady: Boolean = false
 
     @SuppressLint("SetJavaScriptEnabled")
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingTab = intent?.getStringExtra("open_tab").orEmpty()
+
+        tts = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                ttsReady = true
+                tts?.language = Locale("ru", "RU")
+            }
+        }
 
         window.statusBarColor = Color.parseColor("#0C0D12")
         window.navigationBarColor = Color.parseColor("#0C0D12")
@@ -105,6 +116,12 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        try {
+            tts?.stop()
+            tts?.shutdown()
+        } catch (_: Exception) {}
+        tts = null
+        ttsReady = false
         webView?.let { wv ->
             (wv.parent as? ViewGroup)?.removeView(wv)
             wv.removeJavascriptInterface("RustBridge")
@@ -898,6 +915,129 @@ class MainActivity : Activity() {
                     resolveAsync(reqId, JSONObject().apply {
                         put("ok", false)
                         put("message", "Не удалось подключиться к ПК по Wi-Fi: ${e.message}. Проверь, что оба устройства в одной Wi-Fi сети и на ПК включён Wi-Fi мост.")
+                    })
+                }
+            }.start()
+        }
+
+        @JavascriptInterface
+        fun nativeTtsList(): String {
+            if (!ttsReady) return "[]"
+            val arr = JSONArray()
+            try {
+                val voices = tts?.voices?.filter { it.locale.language == "ru" }.orEmpty()
+                    .sortedWith(compareByDescending<android.speech.tts.Voice> { !it.isNetworkConnectionRequired }
+                        .thenByDescending { it.quality })
+                for (v in voices) {
+                    arr.put(JSONObject().apply {
+                        put("name", v.name)
+                        put("quality", v.quality)
+                        put("network", v.isNetworkConnectionRequired)
+                    })
+                }
+            } catch (_: Exception) {}
+            return arr.toString()
+        }
+
+        @JavascriptInterface
+        fun nativeTtsSpeak(text: String, rate: Float, voiceName: String) {
+            if (!ttsReady) return
+            runOnUiThread {
+                try {
+                    val engine = tts ?: return@runOnUiThread
+                    val ruVoices = engine.voices?.filter { it.locale.language == "ru" }.orEmpty()
+                    val picked = if (voiceName.isNotBlank()) {
+                        ruVoices.firstOrNull { it.name == voiceName }
+                    } else {
+                        ruVoices.sortedWith(
+                            compareByDescending<android.speech.tts.Voice> { it.quality }
+                                .thenBy { it.isNetworkConnectionRequired }
+                        ).firstOrNull()
+                    }
+                    if (picked != null) engine.voice = picked
+                    engine.setPitch(0.98f)
+                    engine.setSpeechRate(rate.coerceIn(0.6f, 2.0f))
+                    engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "rr_vid_${System.currentTimeMillis()}")
+                } catch (_: Exception) {}
+            }
+        }
+
+        @JavascriptInterface
+        fun nativeTtsStop() {
+            try { tts?.stop() } catch (_: Exception) {}
+        }
+
+        @JavascriptInterface
+        fun askAiTtsAsync(reqId: Int, apiKey: String, text: String, voiceName: String) {
+            Thread {
+                val key = apiKey.trim()
+                if (key.isEmpty()) {
+                    resolveAsync(reqId, JSONObject().apply {
+                        put("ok", false)
+                        put("needKey", true)
+                        put("message", "Вставь бесплатный Gemini API-ключ в разделе «✦ ИИ», чтобы включить живой нейроголос.")
+                    })
+                    return@Thread
+                }
+                val cleanVoice = when (voiceName.trim()) {
+                    "Puck", "Charon", "Kore", "Aoede", "Zephyr", "Fenrir", "Leda" -> voiceName.trim()
+                    else -> "Puck"
+                }
+                try {
+                    val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=" +
+                        URLEncoder.encode(key, "UTF-8")
+                    val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 15000
+                        readTimeout = 30000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    }
+                    val spoken = "Озвучь текст по-русски дружелюбным, тёплым, живым и чётким голосом преподавателя программирования:\n${text.trim()}"
+                    val body = JSONObject().apply {
+                        put("contents", JSONArray().put(JSONObject().apply {
+                            put("parts", JSONArray().put(JSONObject().apply { put("text", spoken) }))
+                        }))
+                        put("generationConfig", JSONObject().apply {
+                            put("responseModalities", JSONArray().put("AUDIO"))
+                            put("speechConfig", JSONObject().apply {
+                                put("voiceConfig", JSONObject().apply {
+                                    put("prebuiltVoiceConfig", JSONObject().apply {
+                                        put("voiceName", cleanVoice)
+                                    })
+                                })
+                            })
+                        })
+                    }.toString()
+                    conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                    val code = conn.responseCode
+                    val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                        ?.bufferedReader()?.readText().orEmpty()
+                    if (code !in 200..299) {
+                        resolveAsync(reqId, JSONObject().apply {
+                            put("ok", false)
+                            put("message", "Ошибка Gemini TTS ($code): $raw")
+                        })
+                    } else {
+                        val inline = JSONObject(raw).optJSONArray("candidates")
+                            ?.optJSONObject(0)
+                            ?.optJSONObject("content")
+                            ?.optJSONArray("parts")
+                            ?.optJSONObject(0)
+                            ?.optJSONObject("inlineData")
+                        val b64 = inline?.optString("data", "").orEmpty()
+                        val mime = inline?.optString("mimeType", "audio/L16;codec=pcm;rate=24000").orEmpty()
+                        resolveAsync(reqId, JSONObject().apply {
+                            put("ok", b64.isNotEmpty())
+                            put("audioBase64", b64)
+                            put("mimeType", mime)
+                            if (b64.isEmpty()) put("message", "Gemini TTS не вернул аудио")
+                        })
+                    }
+                } catch (e: Exception) {
+                    resolveAsync(reqId, JSONObject().apply {
+                        put("ok", false)
+                        put("message", "Ошибка сети TTS: ${e.message}")
                     })
                 }
             }.start()
