@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>RustRush v3.5.0 — Курс, Видео-разбор, 120 задач и Google Sync</title>
+  <title>RustRush v3.6.0 — Курс, Видео-разбор, 120 задач и 3 способа синхронизации</title>
   <link rel="icon" type="image/png" href="icon.png">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -13,7 +13,7 @@
       <div class="brand">
         <div class="brand-logo" aria-hidden="true" style="background:transparent;padding:0;box-shadow:none;"><img src="icon.png" alt="RustRush" style="width:100%;height:100%;border-radius:10px;display:block;"></div>
         <div>
-          <h1>RustRush <small style="font-size:11px;color:#ff9c66;">v3.5.0</small></h1>
+          <h1>RustRush <small style="font-size:11px;color:#ff9c66;">v3.6.0</small></h1>
           <span id="rank-label">Юнга Cargo • 🔥 1 дн.</span>
         </div>
       </div>
@@ -50,32 +50,76 @@
 
         <div class="card sync-card" id="google-sync-card">
           <div class="level-head">
-            <strong>☁ Синхронизация Google-аккаунта</strong>
-            <span class="badge" id="gsync-badge">Не подключён</span>
+            <strong>🔄 Синхронизация ПК ↔ Телефон (3 способа)</strong>
+            <span class="badge" id="gsync-badge">Готово</span>
           </div>
-          <p class="muted" id="gsync-status" style="margin:6px 0 8px;">
-            Войди через один Google-аккаунт на ПК и телефоне — XP, пройденные уроки, 120 задач и спринт будут общими (через приватную папку Google Drive AppData).
-          </p>
-          <div class="btn-row">
-            <button type="button" class="btn-primary" id="btn-gsync-login">🔵 Войти через Google</button>
-            <button type="button" class="btn-secondary" id="btn-gsync-now" hidden>↻ Синхронизировать</button>
-            <button type="button" class="btn-secondary" id="btn-gsync-logout" hidden>Выйти</button>
+
+          <div class="theory-mode-bar" id="sync-mode-bar" style="margin:8px 0;">
+            <button type="button" class="filter-chip is-active" data-smode="wifi">📡 Wi-Fi (Без ключей)</button>
+            <button type="button" class="filter-chip" data-smode="code">🔗 Код-ссылка</button>
+            <button type="button" class="filter-chip" data-smode="google">🔵 Google Drive</button>
           </div>
-          <details id="gsync-setup-details" style="margin-top:10px;">
-            <summary style="cursor:pointer; color:#a6d4ff; font-weight:600; font-size:12.5px;">⚙ Настройка Google OAuth (один раз, бесплатно)</summary>
-            <p class="muted" style="margin:6px 0 8px; font-size:12px;">
-              1. В <a href="https://console.cloud.google.com/apis/credentials" target="_blank" style="color:#8ec5ff;">Google Cloud Console</a> включи <b>Google Drive API</b> и создай OAuth Client ID типа <b>Desktop app (Приложение для ПК)</b>.<br>
-              2. Вставь сюда <b>Client ID</b> и <b>Client Secret</b> — этот же ключ работает и на ПК, и на Android!
+
+          <!-- MODE 1: LAN WI-FI SYNC -->
+          <div id="sync-pane-wifi">
+            <p class="muted" id="wifi-sync-status" style="margin:0 0 8px;">
+              Прямая синхронизация по домашнему Wi-Fi без аккаунтов и ключей: на ПК включается адрес, на телефоне нажимаешь 1 кнопку.
             </p>
-            <label for="gsync-client-id" class="muted" style="display:block; margin-bottom:4px; font-size:12px;">Google OAuth Client ID:</label>
-            <input type="text" id="gsync-client-id" class="text-input" placeholder="1234567890-xxxx.apps.googleusercontent.com">
-            <label for="gsync-client-secret" class="muted" style="display:block; margin:8px 0 4px; font-size:12px;">Client Secret (нужен для Desktop app):</label>
-            <input type="password" id="gsync-client-secret" class="text-input" placeholder="GOCSPX-...">
-            <div class="btn-row" style="margin-top:8px;">
-              <button type="button" class="chip-btn" id="btn-gsync-copy-cfg">📋 Копировать конфиг для второго устройства</button>
-              <button type="button" class="chip-btn" id="btn-gsync-paste-cfg">📥 Вставить конфиг</button>
+            <div id="wifi-pc-box" hidden>
+              <div class="btn-row">
+                <button type="button" class="btn-primary" id="btn-wifi-start">📡 Включить Wi-Fi мост на ПК</button>
+                <button type="button" class="btn-secondary" id="btn-wifi-copy" hidden>📋 Скопировать ссылку</button>
+              </div>
+              <input type="text" id="wifi-pc-url" class="text-input" readonly style="margin-top:8px;" placeholder="http://192.168.x.x:47535/sync?pin=..." hidden>
             </div>
-          </details>
+            <div id="wifi-mobile-box" hidden>
+              <input type="text" id="wifi-mobile-url" class="text-input" placeholder="Вставь ссылку с ПК (http://192.168.x.x:47535/sync?pin=...)">
+              <div class="btn-row" style="margin-top:8px;">
+                <button type="button" class="btn-primary" id="btn-wifi-sync-now">🔄 Синхронизировать с ПК</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- MODE 2: COMPACT TRANSFER CODE -->
+          <div id="sync-pane-code" hidden>
+            <p class="muted" style="margin:0 0 8px;">
+              Работает везде (через Telegram «Избранное» или буфер обмена): объединяет прогресс, 120 задач, XP и Gemini API-ключ без потери уже решённого!
+            </p>
+            <div class="btn-row">
+              <button type="button" class="btn-primary" id="btn-code-copy">📋 Скопировать код прогресса</button>
+              <button type="button" class="btn-secondary" id="btn-code-paste">📥 Вставить и объединить</button>
+            </div>
+            <p class="muted" id="code-sync-status" style="margin-top:8px;" hidden></p>
+          </div>
+
+          <!-- MODE 3: GOOGLE ACCOUNT (DRIVE APPDATA) -->
+          <div id="sync-pane-google" hidden>
+            <p class="muted" id="gsync-status" style="margin:0 0 8px;">
+              Войди через один Google-аккаунт на ПК и телефоне — прогресс и ключ будут синхронизироваться автоматически в скрытой папке Google Drive.
+            </p>
+            <div class="btn-row">
+              <button type="button" class="btn-primary" id="btn-gsync-login">🔵 Войти через Google</button>
+              <button type="button" class="btn-secondary" id="btn-gsync-now" hidden>↻ Синхронизировать</button>
+              <button type="button" class="btn-secondary" id="btn-gsync-logout" hidden>Выйти</button>
+            </div>
+            <details id="gsync-setup-details" style="margin-top:10px;">
+              <summary style="cursor:pointer; color:#a6d4ff; font-weight:600; font-size:12.5px;">⚙ Настройка Google OAuth (1 раз для своего проекта)</summary>
+              <p class="muted" style="margin:6px 0 8px; font-size:12px;">
+                Чтобы кнопка сразу открывала выбор Google-аккаунта, нужен бесплатный OAuth Client ID (тип <b>Desktop app</b>) из Google Cloud Console (включи Google Drive API). Можно ввести на ПК и передать на телефон через «🔗 Код-ссылка»!
+              </p>
+              <div class="btn-row" style="margin-bottom:8px;">
+                <button type="button" class="chip-btn" id="btn-gsync-open-console">🌐 Открыть Google Cloud Console</button>
+              </div>
+              <label for="gsync-client-id" class="muted" style="display:block; margin-bottom:4px; font-size:12px;">Google OAuth Client ID:</label>
+              <input type="text" id="gsync-client-id" class="text-input" placeholder="1234567890-xxxx.apps.googleusercontent.com">
+              <label for="gsync-client-secret" class="muted" style="display:block; margin:8px 0 4px; font-size:12px;">Client Secret:</label>
+              <input type="password" id="gsync-client-secret" class="text-input" placeholder="GOCSPX-...">
+              <div class="btn-row" style="margin-top:8px;">
+                <button type="button" class="chip-btn" id="btn-gsync-copy-cfg">📋 Копировать конфиг</button>
+                <button type="button" class="chip-btn" id="btn-gsync-paste-cfg">📥 Вставить конфиг</button>
+              </div>
+            </details>
+          </div>
         </div>
 
         <div class="quick-jumps" aria-label="Быстрые разделы">

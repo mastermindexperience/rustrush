@@ -1025,6 +1025,286 @@ fn google_push_progress(raw_json: &str) -> Value {
     }
 }
 
+// === LAN WI-FI SYNC SERVER (PC <-> ANDROID WITHOUT KEYS) ===
+
+#[derive(Default, Clone)]
+struct LanSyncInfo {
+    running: bool,
+    url: String,
+    pin: String,
+    ip: String,
+    port: u16,
+}
+
+fn lan_sync_state() -> &'static Mutex<LanSyncInfo> {
+    static LAN: OnceLock<Mutex<LanSyncInfo>> = OnceLock::new();
+    LAN.get_or_init(|| Mutex::new(LanSyncInfo::default()))
+}
+
+fn detect_lan_ip() -> String {
+    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("8.8.8.8:80").is_ok() {
+            if let Ok(addr) = sock.local_addr() {
+                let ip = addr.ip().to_string();
+                if !ip.starts_with("127.") {
+                    return ip;
+                }
+            }
+        }
+    }
+    "127.0.0.1".into()
+}
+
+fn merge_progress_values(local: &Value, remote: &Value) -> Value {
+    if !remote.is_object() {
+        return local.clone();
+    }
+    let mut out = if local.is_object() {
+        local.clone()
+    } else {
+        json!({})
+    };
+
+    let merge_str_arr = |a: Option<&Vec<Value>>, b: Option<&Vec<Value>>| -> Vec<Value> {
+        let mut seen = Vec::<String>::new();
+        for arr in [a, b].into_iter().flatten() {
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    if !seen.iter().any(|x| x == s) {
+                        seen.push(s.to_string());
+                    }
+                }
+            }
+        }
+        seen.into_iter().map(Value::String).collect()
+    };
+
+    let done = merge_str_arr(local["done"].as_array(), remote["done"].as_array());
+    let arena_done = merge_str_arr(local["arenaDone"].as_array(), remote["arenaDone"].as_array());
+    let xp = local["xp"].as_u64().unwrap_or(0).max(remote["xp"].as_u64().unwrap_or(0));
+
+    let mut daily = serde_json::Map::new();
+    for src in [local["dailyCounts"].as_object(), remote["dailyCounts"].as_object()].into_iter().flatten() {
+        for (k, v) in src {
+            let n = v.as_u64().unwrap_or(0);
+            let prev = daily.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
+            daily.insert(k.clone(), json!(prev.max(n)));
+        }
+    }
+
+    let l_date = local["lastActiveDate"].as_str().unwrap_or("");
+    let r_date = remote["lastActiveDate"].as_str().unwrap_or("");
+    let last_date = if r_date > l_date { r_date } else { l_date };
+    let streak = if r_date > l_date {
+        remote["streak"].as_u64().unwrap_or(1)
+    } else if r_date == l_date {
+        local["streak"].as_u64().unwrap_or(1).max(remote["streak"].as_u64().unwrap_or(1))
+    } else {
+        local["streak"].as_u64().unwrap_or(1)
+    };
+
+    let l_ts = local["savedAtMs"].as_u64().unwrap_or(0);
+    let r_ts = remote["savedAtMs"].as_u64().unwrap_or(0);
+    let (newer, older) = if r_ts > l_ts { (remote, local) } else { (local, remote) };
+
+    let l_sprint = local["sprintStartMs"].as_u64().unwrap_or(u64::MAX);
+    let r_sprint = remote["sprintStartMs"].as_u64().unwrap_or(u64::MAX);
+    let sprint_start = match (l_sprint, r_sprint) {
+        (u64::MAX, u64::MAX) => now_ms(),
+        (a, b) => a.min(b),
+    };
+
+    let n_key = newer["apiKey"].as_str().unwrap_or("").trim();
+    let o_key = older["apiKey"].as_str().unwrap_or("").trim();
+    let api_key = if !n_key.is_empty() { n_key } else { o_key };
+
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("xp".into(), json!(xp));
+        obj.insert("done".into(), Value::Array(done));
+        obj.insert("arenaDone".into(), Value::Array(arena_done));
+        obj.insert("dailyCounts".into(), Value::Object(daily));
+        obj.insert("sprintStartMs".into(), json!(sprint_start));
+        obj.insert("streak".into(), json!(streak));
+        if !last_date.is_empty() {
+            obj.insert("lastActiveDate".into(), json!(last_date));
+        }
+        if let Some(v) = newer.get("levelId") { obj.insert("levelId".into(), v.clone()); }
+        if let Some(v) = newer.get("taskIdx") { obj.insert("taskIdx".into(), v.clone()); }
+        if let Some(v) = newer.get("arenaId") { obj.insert("arenaId".into(), v.clone()); }
+        if let Some(v) = newer.get("notifyEnabled") { obj.insert("notifyEnabled".into(), v.clone()); }
+        if let Some(v) = newer.get("notifyHour") { obj.insert("notifyHour".into(), v.clone()); }
+        if let Some(v) = newer.get("notifyMin") { obj.insert("notifyMin".into(), v.clone()); }
+        if !api_key.is_empty() {
+            obj.insert("apiKey".into(), json!(api_key));
+        }
+        if let Some(c) = newer.get("chat").and_then(|x| x.as_array()).filter(|a| !a.is_empty()) {
+            obj.insert("chat".into(), Value::Array(c.clone()));
+        }
+        obj.insert("savedAtMs".into(), json!(now_ms()));
+    }
+    out
+}
+
+fn read_http_request(stream: &mut std::net::TcpStream) -> Option<(String, String, String)> {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(4)));
+    let mut raw = Vec::<u8>::new();
+    let mut buf = [0u8; 4096];
+    let mut header_end = None;
+    let mut content_len: usize = 0;
+
+    loop {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                raw.extend_from_slice(&buf[..n]);
+                if header_end.is_none() {
+                    if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                        header_end = Some(pos + 4);
+                        let hdr_txt = String::from_utf8_lossy(&raw[..pos]);
+                        for line in hdr_txt.lines() {
+                            let low = line.to_ascii_lowercase();
+                            if let Some(rest) = low.strip_prefix("content-length:") {
+                                content_len = rest.trim().parse().unwrap_or(0);
+                            }
+                        }
+                    }
+                }
+                if let Some(hend) = header_end {
+                    if raw.len() >= hend + content_len {
+                        break;
+                    }
+                }
+                if raw.len() > 2_000_000 {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let hend = header_end?;
+    let hdr_txt = String::from_utf8_lossy(&raw[..hend]).to_string();
+    let first = hdr_txt.lines().next()?;
+    let mut parts = first.split_whitespace();
+    let method = parts.next()?.to_string();
+    let path = parts.next()?.to_string();
+    let end = (hend + content_len).min(raw.len());
+    let body = String::from_utf8_lossy(&raw[hend..end]).to_string();
+    Some((method, path, body))
+}
+
+fn lan_sync_status_json() -> Value {
+    let g = lan_sync_state().lock().unwrap();
+    json!({
+        "ok": true,
+        "running": g.running,
+        "url": g.url,
+        "pin": g.pin,
+        "ip": g.ip,
+        "port": g.port
+    })
+}
+
+fn lan_sync_stop() -> Value {
+    let mut g = lan_sync_state().lock().unwrap();
+    g.running = false;
+    json!({ "ok": true, "running": false })
+}
+
+fn lan_sync_start(proxy: &EventLoopProxy<AppEvent>) -> Value {
+    {
+        let g = lan_sync_state().lock().unwrap();
+        if g.running {
+            return json!({
+                "ok": true,
+                "running": true,
+                "url": g.url,
+                "pin": g.pin,
+                "ip": g.ip,
+                "port": g.port
+            });
+        }
+    }
+    let listener = TcpListener::bind("0.0.0.0:47535")
+        .or_else(|_| TcpListener::bind("0.0.0.0:0"));
+    let listener = match listener {
+        Ok(l) => l,
+        Err(e) => return json!({ "ok": false, "message": format!("Не удалось открыть LAN-порт: {e}") }),
+    };
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(47535);
+    let _ = listener.set_nonblocking(true);
+    let ip = detect_lan_ip();
+    let pin_num = 1000 + ((now_ms() % 9000) as u16);
+    let pin = pin_num.to_string();
+    let url = format!("http://{ip}:{port}/sync?pin={pin}");
+
+    {
+        let mut g = lan_sync_state().lock().unwrap();
+        *g = LanSyncInfo { running: true, url: url.clone(), pin: pin.clone(), ip: ip.clone(), port };
+    }
+
+    let p_clone = proxy.clone();
+    let pin_thread = pin.clone();
+    std::thread::spawn(move || {
+        loop {
+            if !lan_sync_state().lock().unwrap().running {
+                break;
+            }
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    if let Some((method, path, body)) = read_http_request(&mut stream) {
+                        let q_pin = path
+                            .splitn(2, '?')
+                            .nth(1)
+                            .map(parse_query_params)
+                            .and_then(|v| v.into_iter().find(|(k, _)| k == "pin").map(|(_, val)| val))
+                            .unwrap_or_default();
+
+                        let (status, resp_body) = if q_pin != pin_thread {
+                            ("403 Forbidden", json!({ "ok": false, "message": "Неверный PIN Wi-Fi синхронизации" }).to_string())
+                        } else if method.eq_ignore_ascii_case("POST") {
+                            let local_raw = load_best_progress();
+                            let local_v: Value = serde_json::from_str(&local_raw).unwrap_or_else(|_| json!({}));
+                            let remote_v: Value = serde_json::from_str(&body).unwrap_or_else(|_| json!({}));
+                            let merged = merge_progress_values(&local_v, &remote_v);
+                            let merged_str = merged.to_string();
+                            save_progress_everywhere(&merged_str);
+                            let js = format!(
+                                "window.__onLanProgressSynced && window.__onLanProgressSynced({});",
+                                json!(merged_str)
+                            );
+                            let _ = p_clone.send_event(AppEvent::EvalJs(js));
+                            ("200 OK", merged_str)
+                        } else {
+                            ("200 OK", load_best_progress())
+                        };
+
+                        let http_resp = format!(
+                            "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            resp_body.len(),
+                            resp_body
+                        );
+                        let _ = stream.write_all(http_resp.as_bytes());
+                        let _ = stream.flush();
+                    }
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(180));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    json!({
+        "ok": true,
+        "running": true,
+        "url": url,
+        "pin": pin,
+        "ip": ip,
+        "port": port
+    })
+}
+
 fn is_newer_ver(remote: &str, current: &str) -> bool {
     let parse = |s: &str| -> Vec<u32> {
         s.split('.').filter_map(|p| p.parse::<u32>().ok()).collect()
@@ -1799,6 +2079,9 @@ fn handle_ipc_request(req: IpcReq, proxy: EventLoopProxy<AppEvent>) {
                 let raw = req.args.first().and_then(|v| v.as_str()).unwrap_or("{}");
                 google_push_progress(raw)
             }
+            "lanSyncStart" => lan_sync_start(&proxy),
+            "lanSyncStatus" => lan_sync_status_json(),
+            "lanSyncStop" => lan_sync_stop(),
             "checkUpdates" => {
                 let repo = req.args.first().and_then(|v| v.as_str()).unwrap_or("mastermindexperience/rustrush");
                 Value::String(check_updates(repo).to_string())
@@ -1978,5 +2261,31 @@ mod tests {
         let params = parse_query_params("code=abc%2F123&state=xyz+1&error=");
         assert_eq!(params[0], ("code".into(), "abc/123".into()));
         assert_eq!(params[1], ("state".into(), "xyz 1".into()));
+    }
+
+    #[test]
+    fn lan_merge_progress_unions_done_and_keeps_max_xp() {
+        let local = json!({
+            "xp": 120,
+            "done": ["l0_t1", "l0_t2"],
+            "arenaDone": ["rc_001"],
+            "dailyCounts": { "2026-12-08": 2 },
+            "savedAtMs": 100
+        });
+        let remote = json!({
+            "xp": 180,
+            "done": ["l0_t2", "l1_t1"],
+            "arenaDone": ["rc_002"],
+            "dailyCounts": { "2026-12-08": 4, "2026-12-07": 1 },
+            "savedAtMs": 200,
+            "apiKey": "test_key"
+        });
+        let merged = merge_progress_values(&local, &remote);
+        assert_eq!(merged["xp"], json!(180));
+        assert_eq!(merged["done"].as_array().unwrap().len(), 3);
+        assert_eq!(merged["arenaDone"].as_array().unwrap().len(), 2);
+        assert_eq!(merged["dailyCounts"]["2026-12-08"], json!(4));
+        assert_eq!(merged["dailyCounts"]["2026-12-07"], json!(1));
+        assert_eq!(merged["apiKey"], json!("test_key"));
     }
 }

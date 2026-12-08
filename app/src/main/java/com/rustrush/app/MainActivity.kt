@@ -857,5 +857,50 @@ class MainActivity : Activity() {
                 }
             }.start()
         }
+
+        @JavascriptInterface
+        fun lanSyncPushAsync(reqId: Int, targetUrlRaw: String, localProgressJson: String) {
+            Thread {
+                val targetUrl = targetUrlRaw.trim()
+                if (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://")) {
+                    resolveAsync(reqId, JSONObject().apply {
+                        put("ok", false)
+                        put("message", "Вставь Wi-Fi ссылку с ПК (вида http://192.168.x.x:47535/sync?pin=...)")
+                    })
+                    return@Thread
+                }
+                try {
+                    val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 5000
+                        readTimeout = 8000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                        setRequestProperty("Accept", "application/json")
+                    }
+                    conn.outputStream.use { it.write(localProgressJson.toByteArray(Charsets.UTF_8)) }
+                    val code = conn.responseCode
+                    val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                        ?.bufferedReader()?.readText().orEmpty()
+                    if (code in 200..299 && raw.trim().startsWith("{")) {
+                        prefs.edit().putString("progress_json", raw).apply()
+                        resolveAsync(reqId, JSONObject().apply {
+                            put("ok", true)
+                            put("mergedJson", raw)
+                        })
+                    } else {
+                        resolveAsync(reqId, JSONObject().apply {
+                            put("ok", false)
+                            put("message", "ПК ответил ($code): $raw")
+                        })
+                    }
+                } catch (e: Exception) {
+                    resolveAsync(reqId, JSONObject().apply {
+                        put("ok", false)
+                        put("message", "Не удалось подключиться к ПК по Wi-Fi: ${e.message}. Проверь, что оба устройства в одной Wi-Fi сети и на ПК включён Wi-Fi мост.")
+                    })
+                }
+            }.start()
+        }
     }
 }

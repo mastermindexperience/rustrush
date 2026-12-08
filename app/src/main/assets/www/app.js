@@ -39,7 +39,8 @@
         googleSignIn: 'googleSignInAsync',
         googlePullProgress: 'googlePullProgressAsync',
         googlePushProgress: 'googlePushProgressAsync',
-        testAiKey: 'testAiKeyAsync'
+        testAiKey: 'testAiKeyAsync',
+        lanSyncPush: 'lanSyncPushAsync'
       };
       const asyncFn = asyncMap[method];
       if (asyncFn && typeof window.RustBridge[asyncFn] === 'function') {
@@ -90,6 +91,7 @@
         notifyMin: Number.isInteger(p.notifyMin) ? p.notifyMin : 0,
         apiKey: typeof p.apiKey === 'string' ? p.apiKey : '',
         syncApiKey: p.syncApiKey !== false,
+        lanSyncUrl: typeof p.lanSyncUrl === 'string' ? p.lanSyncUrl : '',
         savedAtMs: Number(p.savedAtMs) || Date.now(),
         chat: Array.isArray(p.chat) ? p.chat : [
           { role: 'bot', text: 'Привет! Теперь у тебя есть видео-разборы, 120 задач в Арене, 14-дневный Спринт и облачная синхронизация через Google! Если тупишь — жми «💡 Наводка» или «✦ Натолкни».' }
@@ -100,7 +102,7 @@
         xp: 0, done: [], arenaDone: [], levelId: 0, taskIdx: 0, arenaId: 'rc_001',
         sprintStartMs: Date.now(), dailyCounts: {}, streak: 1, lastActiveDate: todayStr(),
         notifyEnabled: false, notifyHour: 19, notifyMin: 0, apiKey: '', syncApiKey: true,
-        savedAtMs: Date.now(), chat: []
+        lanSyncUrl: '', savedAtMs: Date.now(), chat: []
       };
     }
   }
@@ -1163,7 +1165,7 @@
       line.textContent = 'Проверяю GitHub Releases (mastermindexperience/rustrush)…';
     }
     if (!hasBridge()) {
-      if (!silent) line.textContent = 'Установлена версия v3.5.0';
+      if (!silent) line.textContent = 'Установлена версия v3.6.0';
       return;
     }
     try {
@@ -1260,6 +1262,171 @@
     };
     reader.readAsText(file);
     progFileInput.value = '';
+  });
+
+  // === 3-WAY SYNC (WI-FI LAN, CODE-LINK, GOOGLE DRIVE) ===
+  function applyMergedProgress(mergedObj) {
+    prog = mergeProgress(prog, mergedObj);
+    mentorKeyInput.value = prog.apiKey || '';
+    if (syncApiKeyChk) syncApiKeyChk.checked = prog.syncApiKey !== false;
+    saveProgress(true);
+    renderMap();
+    renderLesson();
+    renderArenaList();
+    renderSprint();
+    renderChat();
+  }
+
+  window.__onLanProgressSynced = function (mergedStr) {
+    try {
+      const parsed = JSON.parse(mergedStr);
+      applyMergedProgress(parsed);
+      const st = document.getElementById('wifi-sync-status');
+      if (st) st.textContent = `✅ Телефон синхронизирован с ПК! (${prog.done.length} уроков, ${prog.arenaDone.length} задач, ${prog.xp} XP)`;
+    } catch (_) {}
+  };
+
+  let syncMode = 'wifi';
+  function setSyncMode(mode) {
+    syncMode = mode;
+    document.querySelectorAll('#sync-mode-bar [data-smode]').forEach(b => {
+      b.classList.toggle('is-active', b.dataset.smode === mode);
+    });
+    ['wifi', 'code', 'google'].forEach(m => {
+      const el = document.getElementById(`sync-pane-${m}`);
+      if (el) el.hidden = m !== mode;
+    });
+  }
+  document.getElementById('sync-mode-bar').addEventListener('click', e => {
+    const btn = e.target.closest('[data-smode]');
+    if (btn) setSyncMode(btn.dataset.smode);
+  });
+
+  const wifiPcBox = document.getElementById('wifi-pc-box');
+  const wifiMobileBox = document.getElementById('wifi-mobile-box');
+  const wifiPcUrlEl = document.getElementById('wifi-pc-url');
+  const wifiMobileUrlEl = document.getElementById('wifi-mobile-url');
+  const wifiCopyBtn = document.getElementById('btn-wifi-copy');
+  const wifiStatusEl = document.getElementById('wifi-sync-status');
+
+  if (hasPcBridge()) {
+    if (wifiPcBox) wifiPcBox.hidden = false;
+  } else {
+    if (wifiMobileBox) wifiMobileBox.hidden = false;
+    if (wifiMobileUrlEl && prog.lanSyncUrl) wifiMobileUrlEl.value = prog.lanSyncUrl;
+  }
+
+  document.getElementById('btn-wifi-start').addEventListener('click', async () => {
+    if (!hasPcBridge()) return;
+    const res = await callBridge('lanSyncStart');
+    if (res && res.ok && res.url) {
+      wifiPcUrlEl.hidden = false;
+      wifiPcUrlEl.value = res.url;
+      wifiCopyBtn.hidden = false;
+      wifiStatusEl.textContent = `📡 Wi-Fi мост включён! Вставь эту ссылку на телефоне (в одной Wi-Fi сети):`;
+    } else {
+      wifiStatusEl.textContent = `❌ ${res?.message || 'Не удалось запустить Wi-Fi мост'}`;
+    }
+  });
+
+  wifiCopyBtn.addEventListener('click', () => {
+    const u = wifiPcUrlEl.value.trim();
+    if (!u) return;
+    if (navigator.clipboard) navigator.clipboard.writeText(u).catch(() => {});
+    wifiStatusEl.textContent = '📋 Ссылка скопирована! Отправь её на телефон (или вставь там в поле Wi-Fi синхронизации).';
+  });
+
+  document.getElementById('btn-wifi-sync-now').addEventListener('click', async () => {
+    const url = (wifiMobileUrlEl.value || '').trim();
+    if (!url) {
+      wifiStatusEl.textContent = 'Вставь ссылку вида http://192.168.x.x:47535/sync?pin=... с ПК!';
+      return;
+    }
+    prog.lanSyncUrl = url;
+    saveProgress(true);
+    wifiStatusEl.textContent = '⏳ Синхронизирую с ПК по Wi-Fi…';
+    if (hasAndroidBridge()) {
+      const res = await callBridge('lanSyncPush', url, JSON.stringify(prog));
+      if (res && res.ok && res.mergedJson) {
+        applyMergedProgress(JSON.parse(res.mergedJson));
+        wifiStatusEl.textContent = `✅ Готово! Синхронизировано (${prog.done.length} уроков, ${prog.arenaDone.length} задач, ${prog.xp} XP).`;
+      } else {
+        wifiStatusEl.textContent = `⚠ ${res?.message || 'Ошибка Wi-Fi синхронизации'}`;
+      }
+    } else {
+      try {
+        const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(prog) });
+        const merged = await r.json();
+        applyMergedProgress(merged);
+        wifiStatusEl.textContent = '✅ Синхронизировано по Wi-Fi!';
+      } catch (_) {
+        wifiStatusEl.textContent = '⚠ Не удалось подключиться к ПК.';
+      }
+    }
+  });
+
+  function encodeSyncCode(obj) {
+    const bytes = new TextEncoder().encode(JSON.stringify(obj));
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return 'RR3:' + btoa(bin);
+  }
+
+  function decodeSyncCode(rawStr) {
+    const clean = String(rawStr || '').trim();
+    if (clean.startsWith('RR3:')) {
+      const bin = atob(clean.slice(4));
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return JSON.parse(new TextDecoder().decode(bytes));
+    }
+    return JSON.parse(clean);
+  }
+
+  document.getElementById('btn-code-copy').addEventListener('click', () => {
+    const cid = document.getElementById('gsync-client-id')?.value.trim() || googleState.clientId || '';
+    const csec = document.getElementById('gsync-client-secret')?.value.trim() || '';
+    const payloadObj = { p: prog };
+    if (cid) payloadObj.g = { clientId: cid, clientSecret: csec };
+    const code = encodeSyncCode(payloadObj);
+    if (hasAndroidBridge()) window.RustBridge.copyText(code);
+    else if (navigator.clipboard) navigator.clipboard.writeText(code).catch(() => {});
+    const st = document.getElementById('code-sync-status');
+    st.hidden = false;
+    st.textContent = '📋 Код прогресса (RR3:...) скопирован! Перешли его на второе устройство и нажми «📥 Вставить и объединить».';
+  });
+
+  document.getElementById('btn-code-paste').addEventListener('click', async () => {
+    let raw = '';
+    try {
+      if (navigator.clipboard && navigator.clipboard.readText) raw = await navigator.clipboard.readText();
+    } catch (_) {}
+    if (!raw || (!raw.trim().startsWith('RR3:') && !raw.trim().startsWith('{'))) {
+      raw = window.prompt('Вставь скопированный код прогресса (RR3:...):') || '';
+    }
+    const st = document.getElementById('code-sync-status');
+    st.hidden = false;
+    if (!raw.trim()) return;
+    try {
+      const decoded = decodeSyncCode(raw);
+      const remoteProg = decoded.p || decoded;
+      applyMergedProgress(remoteProg);
+      if (decoded.g && decoded.g.clientId) {
+        const cidEl = document.getElementById('gsync-client-id');
+        const csecEl = document.getElementById('gsync-client-secret');
+        if (cidEl) cidEl.value = decoded.g.clientId;
+        if (csecEl && decoded.g.clientSecret) csecEl.value = decoded.g.clientSecret;
+      }
+      st.textContent = `✅ Прогресс объединён (${prog.done.length} уроков, ${prog.arenaDone.length} задач, ${prog.xp} XP)!`;
+    } catch (_) {
+      st.textContent = '❌ Не удалось прочитать код прогресса.';
+    }
+  });
+
+  document.getElementById('btn-gsync-open-console').addEventListener('click', () => {
+    const url = 'https://console.cloud.google.com/apis/credentials';
+    if (hasBridge()) callBridge('openExternalUrl', url);
+    else window.open(url, '_blank');
   });
 
   // === GOOGLE ACCOUNT CLOUD SYNC (DRIVE APPDATA) ===
@@ -1364,12 +1531,12 @@
         : 'ещё не синхронизировано';
       status.textContent = customMsg || `Аккаунт: ${googleState.name || googleState.email || 'Google'}. Последняя синхронизация: ${syncTime}.`;
     } else {
-      badge.textContent = 'Не подключён';
+      badge.textContent = '3 способа';
       badge.className = 'badge';
       btnLogin.hidden = false;
       btnNow.hidden = true;
       btnLogout.hidden = true;
-      status.textContent = customMsg || 'Войди через один Google-аккаунт на ПК и телефоне — XP, пройденные уроки, 120 задач и спринт будут общими.';
+      status.textContent = customMsg || 'Войди через один Google-аккаунт на ПК и телефоне — прогресс и ключ будут синхронизироваться автоматически в скрытой папке Google Drive.';
     }
   }
 
